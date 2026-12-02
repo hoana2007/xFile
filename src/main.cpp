@@ -1026,8 +1026,6 @@ void SyncTreeToPath(const std::wstring& targetPath) {
 
             if (PathsEqual(cleanTarget, nodePath)) {
                 TreeView_SelectItem(g_hTreeView, hItem);
-                TreeView_SetItemState(g_hTreeView, hItem,
-                    TVIS_SELECTED | TVIS_FOCUSED, TVIS_SELECTED | TVIS_FOCUSED);
                 TreeView_SelectSetFirstVisible(g_hTreeView, hItem);
                 TreeView_EnsureVisible(g_hTreeView, hItem);
                 return;
