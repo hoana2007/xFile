@@ -702,6 +702,24 @@ void UpdateStatusBar() {
 void SyncTreeToPath(const std::wstring& targetPath);
 void UpdatePreview(int paneIdx);
 
+void RefreshPaneOwnerData(PaneState& pane) {
+    HWND list = pane.hListView;
+    if (!list) return;
+
+    const int count = static_cast<int>(pane.entries.size());
+    ListView_SetItemCountEx(list, count, LVSICF_NOSCROLL);
+    ListView_SetItemState(list, -1, 0, LVIS_FOCUSED | LVIS_SELECTED);
+
+    if (count > 0) {
+        ListView_SetItemState(list, 0, LVIS_FOCUSED | LVIS_SELECTED,
+            LVIS_FOCUSED | LVIS_SELECTED);
+        ListView_EnsureVisible(list, 0, FALSE);
+    }
+
+    RedrawWindow(list, nullptr, nullptr,
+        RDW_INVALIDATE | RDW_UPDATENOW | RDW_ERASE | RDW_ALLCHILDREN);
+}
+
 void LoadDirectory(int paneIdx, const std::wstring& rawPath, bool syncTree = true, bool addHistory = true) {
     PaneState& pane = g_panes[paneIdx];
     std::wstring dir = EnsureTrailingSlash(rawPath);
@@ -761,14 +779,7 @@ void LoadDirectory(int paneIdx, const std::wstring& rawPath, bool syncTree = tru
 
     SortPaneEntries(pane);
     SetWindowTextW(pane.hPathEdit, pane.currentDir.c_str());
-
-    ListView_SetItemCountEx(pane.hListView, static_cast<int>(pane.entries.size()), LVSICF_NOINVALIDATEALL);
-    ListView_SetItemState(pane.hListView, -1, 0, LVIS_FOCUSED | LVIS_SELECTED);
-    if (!pane.entries.empty()) {
-        ListView_SetItemState(pane.hListView, 0, LVIS_FOCUSED | LVIS_SELECTED, LVIS_FOCUSED | LVIS_SELECTED);
-        ListView_EnsureVisible(pane.hListView, 0, FALSE);
-    }
-    InvalidateRect(pane.hListView, nullptr, TRUE);
+    RefreshPaneOwnerData(pane);
 
     if (paneIdx == g_activePane) {
         UpdateStatusBar();
@@ -1015,6 +1026,9 @@ void SyncTreeToPath(const std::wstring& targetPath) {
 
             if (PathsEqual(cleanTarget, nodePath)) {
                 TreeView_SelectItem(g_hTreeView, hItem);
+                TreeView_SetItemState(g_hTreeView, hItem,
+                    TVIS_SELECTED | TVIS_FOCUSED, TVIS_SELECTED | TVIS_FOCUSED);
+                TreeView_SelectSetFirstVisible(g_hTreeView, hItem);
                 TreeView_EnsureVisible(g_hTreeView, hItem);
                 return;
             }
