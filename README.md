@@ -164,7 +164,7 @@ Thư mục [`linux/`](linux/) chứa bản port **GTK3** cho Ubuntu, cùng cấu
 
 **Chưa port (có chủ ý):** preview nội dung tệp, chế độ tối, lịch sử thư mục `F10`, đồng bộ Clipboard với ứng dụng ngoài (kéo thả vẫn dùng được).
 
-**Trạng thái:** mã nguồn đã được biên dịch thành công (C++20 + GTK 3.24.52): **0 lỗi, 0 cảnh báo** với `-Wall -Wextra`, và ứng dụng khởi động, tạo cửa sổ bình thường. Lần build này thực hiện bằng chính bộ GTK3 trên MinGW-w64 (cùng source, cùng API `gtk+-3.0`) vì máy dựng hiện chưa có môi trường Linux — bản chạy trên Ubuntu được dựng tự động bằng workflow GitHub Actions bên dưới. Cách build thủ công trên Ubuntu:
+**Trạng thái:** đã build và chạy thử thành công trên **Ubuntu thật** qua GitHub Actions (`ubuntu-latest`, GTK 3.24): **0 lỗi, 0 cảnh báo** với `-Wall -Wextra`, smoke test dưới Xvfb khởi động cửa sổ bình thường, không có lỗi `CRITICAL` của GTK. Mã nguồn cũng build sạch với GTK 3.24.52 trên MinGW-w64. Cách build thủ công trên Ubuntu:
 
 ```bash
 sudo apt install build-essential cmake libgtk-3-dev
