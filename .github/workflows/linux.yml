@@ -52,6 +52,6 @@ jobs:
       - name: Upload Linux binary
         uses: actions/upload-artifact@v4
         with:
-          name: xFile-linux-x64.deb
+          name: xFile-linux-x64
           path: linux/build/xFile
           if-no-files-found: error
