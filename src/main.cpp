@@ -62,6 +62,11 @@ enum ControlID {
     ID_VIEW_DETAILS = 2041,
     ID_VIEW_LIST = 2042,
     ID_VIEW_GRID = 2043,
+    ID_CTX_CUT = 2044,
+    ID_TREE_COPY = 2045,
+    ID_TREE_CUT = 2046,
+    ID_TREE_PASTE = 2047,
+    ID_CTX_NEW_FILE = 2048,
     ID_DRIVE_BASE = 4000
 };
 
@@ -122,7 +127,7 @@ int g_viewMode = LV_VIEW_DETAILS;
 std::wstring g_settingsFilePath;
 std::wstring g_startupRestoreWarning;
 std::vector<std::wstring> g_copyBuffer;
-std::wstring g_copySourceDir;
+bool g_copyIsCut = false;
 float g_treeRatio = 0.28f;   // ~1/3 chiều rộng màn hình cho Cây thư mục
 float g_paneSplitRatio = 0.5f; // Chia đôi phần 2/3 còn lại cho 2 khung file
 float g_previewRatio = 0.34f;
@@ -241,6 +246,24 @@ std::wstring RemoveTrailingSlash(const std::wstring& path) {
         p.pop_back();
     }
     return p;
+}
+
+std::wstring ParentDirectory(const std::wstring& path) {
+    const std::wstring trimmed = RemoveTrailingSlash(path);
+    const size_t slash = trimmed.find_last_of(L'\\');
+    if (slash == std::wstring::npos) return std::wstring();
+    return trimmed.substr(0, slash + 1);
+}
+
+std::wstring FileNameOf(const std::wstring& path) {
+    const std::wstring trimmed = RemoveTrailingSlash(path);
+    const size_t slash = trimmed.find_last_of(L'\\');
+    if (slash == std::wstring::npos) return trimmed;
+    return trimmed.substr(slash + 1);
+}
+
+bool PathExists(const std::wstring& path) {
+    return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
 }
 
 bool ResolveSettingsFilePath(std::wstring& directory, std::wstring& filePath) {
@@ -690,10 +713,16 @@ void UpdateStatusBar() {
     }
     if (!g_copyBuffer.empty()) {
         wchar_t copyStatus[128]{};
-        if (g_english)
-            swprintf_s(copyStatus, L"  |  F9 to paste %zu item(s)", g_copyBuffer.size());
-        else
-            swprintf_s(copyStatus, L"  |  F9 để dán %zu mục", g_copyBuffer.size());
+        if (g_copyIsCut) {
+            if (g_english)
+                swprintf_s(copyStatus, L"  |  Ctrl+V to move %zu item(s)", g_copyBuffer.size());
+            else
+                swprintf_s(copyStatus, L"  |  Ctrl+V để di chuyển %zu mục", g_copyBuffer.size());
+        } else if (g_english) {
+            swprintf_s(copyStatus, L"  |  F9/Ctrl+V to paste %zu item(s)", g_copyBuffer.size());
+        } else {
+            swprintf_s(copyStatus, L"  |  F9/Ctrl+V để dán %zu mục", g_copyBuffer.size());
+        }
         wcscat_s(status, _countof(status), copyStatus);
     }
     SetWindowTextW(g_hStatusBar, status);
@@ -1169,9 +1198,192 @@ void ExecuteFileOperation(UINT func, const std::vector<std::wstring>& sources, c
     }
 }
 
+int FocusedPaneIndex() {
+    if (GetFocus() == g_panes[0].hListView) return 0;
+    if (GetFocus() == g_panes[1].hListView) return 1;
+    return -1;
+}
+
+// Đưa danh sách tệp/thư mục vào Clipboard theo định dạng CF_HDROP (dùng được với Explorer và ứng dụng khác)
+bool SetClipboardFileDrop(const std::vector<std::wstring>& paths, DWORD preferredEffect = DROPEFFECT_COPY) {
+    if (paths.empty()) return false;
+    size_t charCount = 1;
+    for (const auto& path : paths) charCount += path.size() + 1;
+    const SIZE_T bytes = sizeof(DROPFILES) + charCount * sizeof(wchar_t);
+    HGLOBAL data = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, bytes);
+    if (!data) return false;
+    auto* drop = static_cast<DROPFILES*>(GlobalLock(data));
+    if (!drop) {
+        GlobalFree(data);
+        return false;
+    }
+    drop->pFiles = sizeof(DROPFILES);
+    drop->fWide = TRUE;
+    auto* output = reinterpret_cast<wchar_t*>(reinterpret_cast<BYTE*>(drop) + sizeof(DROPFILES));
+    for (const auto& path : paths) {
+        memcpy(output, path.c_str(), (path.size() + 1) * sizeof(wchar_t));
+        output += path.size() + 1;
+    }
+    *output = L'\0';
+    GlobalUnlock(data);
+
+    if (!OpenClipboard(g_hMainWnd)) {
+        GlobalFree(data);
+        return false;
+    }
+    EmptyClipboard();
+    const bool stored = SetClipboardData(CF_HDROP, data) != nullptr;
+    if (!stored) GlobalFree(data);
+    const UINT preferredFormat = RegisterClipboardFormatW(L"Preferred DropEffect");
+    if (preferredFormat) {
+        HGLOBAL effectData = GlobalAlloc(GMEM_MOVEABLE, sizeof(DWORD));
+        if (effectData) {
+            auto* effect = static_cast<DWORD*>(GlobalLock(effectData));
+            if (effect) {
+                *effect = preferredEffect;
+                GlobalUnlock(effectData);
+                if (!SetClipboardData(preferredFormat, effectData)) GlobalFree(effectData);
+            } else {
+                GlobalFree(effectData);
+            }
+        }
+    }
+    CloseClipboard();
+    return stored;
+}
+
+std::vector<std::wstring> GetClipboardFileDrop() {
+    std::vector<std::wstring> paths;
+    if (!IsClipboardFormatAvailable(CF_HDROP) || !OpenClipboard(g_hMainWnd)) return paths;
+    if (HANDLE handle = GetClipboardData(CF_HDROP)) {
+        const HDROP drop = static_cast<HDROP>(handle);
+        const UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+        for (UINT i = 0; i < count; ++i) {
+            const UINT length = DragQueryFileW(drop, i, nullptr, 0);
+            std::wstring path(length + 1, L'\0');
+            DragQueryFileW(drop, i, path.data(), length + 1);
+            path.resize(length);
+            if (!path.empty()) paths.push_back(std::move(path));
+        }
+    }
+    CloseClipboard();
+    return paths;
+}
+
+// Tạo tên mới cho bản sao khi dán tại chỗ: "ten - Copy.ext", "ten - Copy (2).ext"...
+std::wstring MakeInPlaceCopyName(const std::wstring& destDir, const std::wstring& fileName, bool isDirectory) {
+    const std::wstring copyTag = L" - Copy";
+    std::wstring stem = fileName;
+    std::wstring extension;
+    if (!isDirectory) {
+        const size_t dot = fileName.find_last_of(L'.');
+        if (dot != std::wstring::npos && dot > 0) {
+            stem = fileName.substr(0, dot);
+            extension = fileName.substr(dot);
+        }
+    }
+    const std::wstring prefix = EnsureTrailingSlash(destDir) + stem + copyTag;
+    std::wstring candidate = prefix + extension;
+    for (int attempt = 2; PathExists(candidate); ++attempt)
+        candidate = prefix + L" (" + std::to_wstring(attempt) + L")" + extension;
+    return candidate;
+}
+
+bool CopyItemToNewPath(const std::wstring& source, const std::wstring& target) {
+    std::wstring from = source;
+    from.push_back(L'\0');
+    from.push_back(L'\0');
+    std::wstring to = target;
+    to.push_back(L'\0');
+    to.push_back(L'\0');
+    SHFILEOPSTRUCTW op{};
+    op.hwnd = g_hMainWnd;
+    op.wFunc = FO_COPY;
+    op.pFrom = from.c_str();
+    op.pTo = to.c_str();
+    op.fFlags = FOF_NOCONFIRMMKDIR;
+    const int result = SHFileOperationW(&op);
+    return result == 0 && !op.fAnyOperationsAborted;
+}
+
+void CopySelectionToCopyBuffer(int paneIdx, bool cut) {
+    std::vector<std::wstring> paths = GetSelectedPaths(paneIdx);
+    if (paths.empty()) return;
+    g_copyBuffer = std::move(paths);
+    g_copyIsCut = cut;
+    SetClipboardFileDrop(g_copyBuffer, cut ? DROPEFFECT_MOVE : DROPEFFECT_COPY);
+    UpdateStatusBar();
+}
+
+void CopyPathToCopyBuffer(const std::wstring& path, bool cut) {
+    if (path.empty() || !PathExists(path)) return;
+    g_copyBuffer.assign(1, path);
+    g_copyIsCut = cut;
+    SetClipboardFileDrop(g_copyBuffer, cut ? DROPEFFECT_MOVE : DROPEFFECT_COPY);
+    UpdateStatusBar();
+}
+
+void PasteIntoDirectory(const std::wstring& targetDir) {
+    std::vector<std::wstring> sources = g_copyBuffer;
+    if (sources.empty()) sources = GetClipboardFileDrop();
+    if (sources.empty()) {
+        MessageBoxW(g_hMainWnd, UiText(L"Chưa có mục nào để dán. Hãy chọn mục và nhấn Ctrl+C (hoặc F5) trước.",
+            L"Nothing to paste. Select items and press Ctrl+C (or F5) first."),
+            UiText(L"Không có mục để dán", L"Nothing to paste"), MB_ICONINFORMATION);
+        return;
+    }
+
+    const std::wstring destDir = EnsureTrailingSlash(targetDir);
+    std::vector<std::wstring> toFolder;
+    std::vector<std::wstring> inPlace;
+    for (const auto& source : sources) {
+        if (!PathExists(source)) continue;
+        const bool sameFolder = PathsEqual(RemoveTrailingSlash(ParentDirectory(source)),
+            RemoveTrailingSlash(destDir));
+        if (sameFolder && g_copyIsCut) continue; // cắt rồi dán lại đúng chỗ: không cần làm gì
+        if (sameFolder) inPlace.push_back(source);
+        else toFolder.push_back(source);
+    }
+
+    if (!toFolder.empty())
+        ExecuteFileOperation(g_copyIsCut ? FO_MOVE : FO_COPY, toFolder, destDir);
+
+    if (!inPlace.empty()) {
+        int copied = 0;
+        int failed = 0;
+        for (const auto& source : inPlace) {
+            const std::wstring target = MakeInPlaceCopyName(destDir, FileNameOf(source), IsDirectoryPath(source));
+            if (CopyItemToNewPath(source, target)) ++copied;
+            else ++failed;
+        }
+        LoadDirectory(0, g_panes[0].currentDir, false, false);
+        LoadDirectory(1, g_panes[1].currentDir, false, false);
+        if (failed > 0) {
+            wchar_t message[192]{};
+            if (g_english)
+                swprintf_s(message, L"Copied %d item(s) in place; could not copy %d item(s).", copied, failed);
+            else
+                swprintf_s(message, L"Đã tạo bản sao cho %d mục; không thể sao chép %d mục.", copied, failed);
+            MessageBoxW(g_hMainWnd, message, UiText(L"Sao chép tại chỗ", L"Copy in place"), MB_ICONWARNING);
+        }
+    }
+
+    if (g_copyIsCut) {
+        g_copyBuffer.clear();
+        g_copyIsCut = false;
+    }
+    UpdateStatusBar();
+}
+
+void PasteIntoPane(int paneIdx) {
+    PasteIntoDirectory(g_panes[paneIdx].currentDir);
+    UpdatePreview(paneIdx);
+}
+
 class HDropFormatEnumerator final : public IEnumFORMATETC {
 public:
-    explicit HDropFormatEnumerator(ULONG position = 0) : position_(position) {}
+    explicit HDropFormatEnumerator(std::vector<CLIPFORMAT> formats = { CF_HDROP })
+        : formats_(std::move(formats)) {}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** object) override {
         if (!object) return E_POINTER;
         if (iid == IID_IUnknown || iid == IID_IEnumFORMATETC) {
@@ -1191,19 +1403,17 @@ public:
     HRESULT STDMETHODCALLTYPE Next(ULONG count, FORMATETC* formats, ULONG* fetched) override {
         if (!formats || (count != 1 && !fetched)) return E_POINTER;
         ULONG written = 0;
-        if (position_ == 0 && count > 0) {
-            formats[0] = FORMATETC{ CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
-            position_ = 1;
-            written = 1;
+        while (written < count && position_ < formats_.size()) {
+            formats[written] = FORMATETC{ formats_[position_], nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
+            ++position_;
+            ++written;
         }
         if (fetched) *fetched = written;
         return written == count ? S_OK : S_FALSE;
     }
     HRESULT STDMETHODCALLTYPE Skip(ULONG count) override {
-        if (count == 0) return S_OK;
-        if (position_ == 1) return S_FALSE;
-        position_ = 1;
-        return count == 1 ? S_OK : S_FALSE;
+        position_ = (std::min)(position_ + count, static_cast<ULONG>(formats_.size()));
+        return position_ < formats_.size() ? S_OK : S_FALSE;
     }
     HRESULT STDMETHODCALLTYPE Reset() override {
         position_ = 0;
@@ -1211,17 +1421,24 @@ public:
     }
     HRESULT STDMETHODCALLTYPE Clone(IEnumFORMATETC** clone) override {
         if (!clone) return E_POINTER;
-        *clone = new HDropFormatEnumerator(position_);
+        *clone = new HDropFormatEnumerator(formats_);
         return *clone ? S_OK : E_OUTOFMEMORY;
     }
 private:
     LONG refs_ = 1;
     ULONG position_ = 0;
+    std::vector<CLIPFORMAT> formats_;
 };
 
 class HDropDataObject final : public IDataObject {
 public:
-    explicit HDropDataObject(std::vector<std::wstring> paths) : paths_(std::move(paths)) {}
+    HDropDataObject(std::vector<std::wstring> paths, DWORD preferredEffect)
+        : paths_(std::move(paths)), preferredEffect_(preferredEffect) {}
+
+    static CLIPFORMAT PreferredDropEffectFormat() {
+        static const CLIPFORMAT format = static_cast<CLIPFORMAT>(RegisterClipboardFormatW(L"Preferred DropEffect"));
+        return format;
+    }
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** object) override {
         if (!object) return E_POINTER;
@@ -1242,6 +1459,21 @@ public:
     HRESULT STDMETHODCALLTYPE GetData(FORMATETC* format, STGMEDIUM* medium) override {
         if (!medium) return E_POINTER;
         if (!Supports(format)) return DV_E_FORMATETC;
+        if (format->cfFormat == PreferredDropEffectFormat()) {
+            HGLOBAL effectData = GlobalAlloc(GHND, sizeof(DWORD));
+            if (!effectData) return E_OUTOFMEMORY;
+            auto* effect = static_cast<DWORD*>(GlobalLock(effectData));
+            if (!effect) {
+                GlobalFree(effectData);
+                return E_OUTOFMEMORY;
+            }
+            *effect = preferredEffect_;
+            GlobalUnlock(effectData);
+            medium->tymed = TYMED_HGLOBAL;
+            medium->hGlobal = effectData;
+            medium->pUnkForRelease = nullptr;
+            return S_OK;
+        }
         size_t charCount = 1;
         for (const auto& path : paths_) charCount += path.size() + 1;
         const SIZE_T bytes = sizeof(DROPFILES) + charCount * sizeof(wchar_t);
@@ -1279,7 +1511,9 @@ public:
         if (!formats) return E_POINTER;
         *formats = nullptr;
         if (direction != DATADIR_GET) return E_NOTIMPL;
-        *formats = new HDropFormatEnumerator();
+        std::vector<CLIPFORMAT> supportedFormats{ CF_HDROP };
+        if (const CLIPFORMAT preferred = PreferredDropEffectFormat()) supportedFormats.push_back(preferred);
+        *formats = new HDropFormatEnumerator(std::move(supportedFormats));
         return *formats ? S_OK : E_OUTOFMEMORY;
     }
     HRESULT STDMETHODCALLTYPE DAdvise(FORMATETC*, DWORD, IAdviseSink*, DWORD*) override { return OLE_E_ADVISENOTSUPPORTED; }
@@ -1288,11 +1522,13 @@ public:
 
 private:
     bool Supports(const FORMATETC* format) const {
-        return format && format->cfFormat == CF_HDROP && format->dwAspect == DVASPECT_CONTENT &&
-            format->lindex == -1 && (format->tymed & TYMED_HGLOBAL);
+        if (!format || format->dwAspect != DVASPECT_CONTENT || format->lindex != -1 ||
+            !(format->tymed & TYMED_HGLOBAL)) return false;
+        return format->cfFormat == CF_HDROP || format->cfFormat == PreferredDropEffectFormat();
     }
     LONG refs_ = 1;
     std::vector<std::wstring> paths_;
+    DWORD preferredEffect_ = DROPEFFECT_COPY;
 };
 
 class FileDragSource final : public IDropSource {
@@ -1349,6 +1585,20 @@ std::wstring DropTargetDirectory(HWND target, POINTL point) {
         MapWindowPoints(HWND_DESKTOP, g_hMainWnd, reinterpret_cast<LPPOINT>(&right), 2);
         const int boundary = (left.right + right.left) / 2;
         paneIndex = client.x < boundary ? 0 : 1;
+    }
+    if (target == g_panes[paneIndex].hListView) {
+        // Thả lên một thư mục trong danh sách thì chép vào chính thư mục đó
+        POINT client{ point.x, point.y };
+        ScreenToClient(target, &client);
+        LVHITTESTINFO hit{};
+        hit.pt = client;
+        const int item = ListView_HitTest(target, &hit);
+        const PaneState& pane = g_panes[paneIndex];
+        if (item >= 0 && item < static_cast<int>(pane.entries.size()) && pane.entries[item].isDirectory) {
+            if (pane.entries[item].isParentLink)
+                return ParentDirectory(pane.currentDir);
+            return EnsureTrailingSlash(pane.currentDir + pane.entries[item].name);
+        }
     }
     return g_panes[paneIndex].currentDir;
 }
@@ -1486,6 +1736,31 @@ void RenameFocusedItem(int paneIdx) {
     LoadDirectory(paneIdx, pane.currentDir, false);
 }
 
+void CreateNewFileInPane(int paneIdx) {
+    PaneState& pane = g_panes[paneIdx];
+    std::wstring fileName = UiText(L"Tệp mới.txt", L"New file.txt");
+    if (!PromptInputText(UiText(L"Tạo tệp mới", L"Create new file"),
+        UiText(L"Nhập tên tệp:", L"File name:"), fileName)) return;
+    const std::wstring path = EnsureTrailingSlash(pane.currentDir) + fileName;
+    if (PathExists(path)) {
+        MessageBoxW(g_hMainWnd, UiText(L"Tệp hoặc thư mục này đã tồn tại.",
+            L"That file or folder already exists."),
+            UiText(L"Lỗi", L"Error"), MB_ICONERROR);
+        return;
+    }
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr,
+        CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        wchar_t message[160]{};
+        swprintf_s(message, UiText(L"Không thể tạo tệp (mã %lu).",
+            L"Could not create the file (error %lu)."), GetLastError());
+        MessageBoxW(g_hMainWnd, message, UiText(L"Lỗi", L"Error"), MB_ICONERROR);
+        return;
+    }
+    CloseHandle(file);
+    LoadDirectory(paneIdx, pane.currentDir, false);
+}
+
 void HandleCommand(int cmdId) {
     int srcIdx = g_activePane;
     int dstIdx = 1 - g_activePane;
@@ -1513,30 +1788,18 @@ void HandleCommand(int cmdId) {
         }
         break;
     }
-    case ID_BTN_F5: { // Đưa mục đã chọn vào danh sách chờ dán
-        g_copyBuffer = GetSelectedPaths(srcIdx);
-        g_copySourceDir = src.currentDir;
-        if (g_copyBuffer.empty()) {
+    case ID_BTN_F5: { // Đưa mục đã chọn vào danh sách chờ dán (và vào Clipboard)
+        if (GetSelectedPaths(srcIdx).empty()) {
             MessageBoxW(g_hMainWnd, UiText(L"Hãy chọn tệp hoặc thư mục trước khi nhấn F5.",
                 L"Select files or folders before pressing F5."),
                 UiText(L"Chưa chọn mục", L"No items selected"), MB_ICONINFORMATION);
+        } else {
+            CopySelectionToCopyBuffer(srcIdx, false);
         }
-        UpdateStatusBar();
         break;
     }
     case ID_BTN_F9:
-        if (g_copyBuffer.empty()) {
-            MessageBoxW(g_hMainWnd, UiText(L"Chưa có mục nào chờ dán. Hãy chọn mục và nhấn F5 trước.",
-                L"Nothing to paste. Select items and press F5 first."),
-                UiText(L"Không có mục để dán", L"Nothing to paste"), MB_ICONINFORMATION);
-        } else if (PathsEqual(RemoveTrailingSlash(src.currentDir),
-            RemoveTrailingSlash(g_copySourceDir))) {
-            MessageBoxW(g_hMainWnd, UiText(L"Hãy chuyển sang thư mục đích rồi nhấn F9.",
-                L"Switch to the destination folder, then press F9."),
-                UiText(L"Chọn thư mục đích", L"Choose a destination folder"), MB_ICONINFORMATION);
-        } else {
-            ExecuteFileOperation(FO_COPY, g_copyBuffer, src.currentDir);
-        }
+        PasteIntoPane(srcIdx);
         break;
     case ID_BTN_F6: { // Move sang khung đối diện hoặc Shift+F6 Đổi tên
         if (GetKeyState(VK_SHIFT) & 0x8000) {
@@ -1640,6 +1903,9 @@ void HandleCommand(int cmdId) {
     case ID_CTX_EDIT:
         HandleCommand(ID_BTN_F4);
         break;
+    case ID_CTX_CUT:
+        CopySelectionToCopyBuffer(srcIdx, true);
+        break;
     case ID_CTX_COPY:
         ExecuteFileOperation(FO_COPY, GetSelectedPaths(srcIdx), dst.currentDir);
         break;
@@ -1649,6 +1915,9 @@ void HandleCommand(int cmdId) {
     case ID_CTX_RENAME:
         RenameFocusedItem(srcIdx);
         break;
+    case ID_CTX_NEW_FILE:
+        CreateNewFileInPane(srcIdx);
+        break;
     case ID_CTX_NEW_FOLDER:
         HandleCommand(ID_BTN_F7);
         break;
@@ -1656,10 +1925,24 @@ void HandleCommand(int cmdId) {
         HandleCommand(ID_BTN_F8);
         break;
     case ID_CTX_PROPERTIES: {
-        int sel = ListView_GetNextItem(src.hListView, -1, LVNI_FOCUSED);
-        if (sel >= 0 && sel < static_cast<int>(src.entries.size())) {
-            const std::wstring path = src.currentDir + src.entries[sel].name;
-            ShellExecuteW(g_hMainWnd, L"properties", path.c_str(), nullptr, src.currentDir.c_str(), SW_SHOWNORMAL);
+        const int sel = ListView_GetNextItem(src.hListView, -1, LVNI_FOCUSED);
+        if (sel < 0 || sel >= static_cast<int>(src.entries.size())) break;
+        const FileEntry& entry = src.entries[sel];
+        if (entry.isParentLink) break;
+        // "properties" không phải verb của ShellExecute; phải dùng ShellExecuteEx + SEE_MASK_INVOKEIDLIST
+        const std::wstring path = src.currentDir + entry.name;
+        SHELLEXECUTEINFOW exec{};
+        exec.cbSize = sizeof(exec);
+        exec.fMask = SEE_MASK_INVOKEIDLIST;
+        exec.lpVerb = L"properties";
+        exec.lpFile = path.c_str();
+        exec.lpDirectory = src.currentDir.c_str();
+        exec.nShow = SW_SHOWNORMAL;
+        if (!ShellExecuteExW(&exec)) {
+            wchar_t message[160]{};
+            swprintf_s(message, UiText(L"Không thể mở hộp thoại thuộc tính (mã %lu).",
+                L"Could not open the properties dialog (error %lu)."), GetLastError());
+            MessageBoxW(g_hMainWnd, message, UiText(L"Lỗi", L"Error"), MB_ICONERROR);
         }
         break;
     }
@@ -1930,7 +2213,6 @@ bool DrawMenuItem(const DRAWITEMSTRUCT* draw) {
 HMENU CreateMainMenu() {
     HMENU menu = CreateMenu();
     HMENU fileMenu = CreatePopupMenu();
-    HMENU editMenu = CreatePopupMenu();
     HMENU viewMenu = CreatePopupMenu();
     HMENU viewModeMenu = CreatePopupMenu();
     HMENU commandMenu = CreatePopupMenu();
@@ -1950,11 +2232,6 @@ HMENU CreateMainMenu() {
         UiText(L"Mở mục đang chọn\tCtrl+O", L"Open selected item\tCtrl+O"));
     AppendMenuW(fileMenu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(fileMenu, MF_STRING, ID_MENU_EXIT, UiText(L"Thoát\tAlt+X", L"Exit\tAlt+X"));
-    AppendMenuW(editMenu, MF_STRING, ID_BTN_F5, UiText(L"Sao chép\tF5", L"Copy\tF5"));
-    AppendMenuW(editMenu, MF_STRING, ID_BTN_F9, UiText(L"Dán\tF9", L"Paste\tF9"));
-    AppendMenuW(editMenu, MF_STRING, ID_BTN_F6, UiText(L"Di chuyển\tF6", L"Move\tF6"));
-    AppendMenuW(editMenu, MF_STRING, ID_CTX_RENAME, UiText(L"Đổi tên\tShift+F6", L"Rename\tShift+F6"));
-    AppendMenuW(editMenu, MF_STRING, ID_BTN_F8, UiText(L"Xóa\tF8", L"Delete\tF8"));
     AppendMenuW(viewMenu, MF_STRING | (g_showPreview ? MF_CHECKED : 0), ID_VIEW_PREVIEW,
         UiText(L"Preview file", L"File preview"));
     AppendMenuW(viewMenu, MF_STRING | (g_showTree ? MF_CHECKED : 0), ID_BTN_TREE,
@@ -1968,21 +2245,26 @@ HMENU CreateMainMenu() {
     AppendMenuW(languageMenu, MF_STRING | (g_english ? MF_CHECKED : 0), ID_LANGUAGE_ENGLISH, L"English");
     AppendMenuW(viewMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(languageMenu),
         UiText(L"Ngôn ngữ", L"Language"));
+    // Menu Lệnh hợp nhất: nhóm phím chức năng F2..F10, sau đó nhóm thao tác Clipboard
     AppendMenuW(commandMenu, MF_STRING, ID_BTN_F2, UiText(L"Đổi tên\tF2", L"Rename\tF2"));
     AppendMenuW(commandMenu, MF_STRING, ID_BTN_F3, UiText(L"Tìm kiếm\tF3", L"Search\tF3"));
     AppendMenuW(commandMenu, MF_STRING, ID_BTN_F4, UiText(L"Mở / Sửa\tF4", L"Open / Edit\tF4"));
-    AppendMenuW(commandMenu, MF_STRING, ID_BTN_F5, UiText(L"Sao chép\tF5", L"Copy\tF5"));
     AppendMenuW(commandMenu, MF_STRING, ID_BTN_F6, UiText(L"Di chuyển\tF6", L"Move\tF6"));
+    AppendMenuW(commandMenu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(commandMenu, MF_STRING, ID_BTN_F7, UiText(L"Tạo thư mục\tF7", L"New folder\tF7"));
     AppendMenuW(commandMenu, MF_STRING, ID_BTN_F8, UiText(L"Xóa\tF8", L"Delete\tF8"));
-    AppendMenuW(commandMenu, MF_STRING, ID_BTN_F9, UiText(L"Dán\tF9", L"Paste\tF9"));
+    AppendMenuW(commandMenu, MF_STRING | (g_showHistory ? MF_CHECKED : 0), ID_VIEW_HISTORY,
+        UiText(L"Lịch sử thư mục\tF10", L"Folder history\tF10"));
+    AppendMenuW(commandMenu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(commandMenu, MF_STRING, ID_BTN_F5, UiText(L"Sao chép\tF5 / Ctrl+C", L"Copy\tF5 / Ctrl+C"));
+    AppendMenuW(commandMenu, MF_STRING, ID_CTX_CUT, UiText(L"Cắt\tCtrl+X", L"Cut\tCtrl+X"));
+    AppendMenuW(commandMenu, MF_STRING, ID_BTN_F9, UiText(L"Dán\tF9 / Ctrl+V", L"Paste\tF9 / Ctrl+V"));
     AppendMenuW(toolsMenu, MF_STRING, ID_TOOL_SEARCH, UiText(L"Tìm kiếm...", L"Search..."));
     AppendMenuW(toolsMenu, MF_STRING, ID_TOOL_RENAME, UiText(L"Đổi tên hàng loạt...", L"Batch rename..."));
     AppendMenuW(toolsMenu, MF_STRING, ID_TOOL_TERMINAL, UiText(L"Mở Terminal", L"Open Terminal"));
-    AppendMenuW(helpMenu, MF_STRING, ID_MENU_ABOUT, UiText(L"Giới thiệu xFile", L"About xFile"));
+    AppendMenuW(helpMenu, MF_STRING, ID_MENU_ABOUT, UiText(L"Giới thiệu xFile\tF1", L"About xFile\tF1"));
 
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(fileMenu), UiText(L"Tệp", L"File"));
-    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(editMenu), UiText(L"Sửa", L"Edit"));
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(viewMenu), UiText(L"Xem", L"View"));
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(commandMenu), UiText(L"Lệnh", L"Commands"));
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(toolsMenu), UiText(L"Công cụ", L"Tools"));
@@ -2028,6 +2310,26 @@ void ShowListContextMenu(int paneIdx, int itemIdx, POINT screenPoint) {
     if (command) SendMessageW(g_hMainWnd, WM_COMMAND, command, 0);
 }
 
+// Menu chuột phải tại vùng trống của danh sách (không có mục nào dưới con trỏ)
+void ShowEmptyListContextMenu(int paneIdx, POINT screenPoint) {
+    g_activePane = paneIdx;
+    SetFocus(g_panes[paneIdx].hListView);
+    UpdateStatusBar();
+
+    HMENU menu = CreatePopupMenu();
+    AppendMenuW(menu, MF_STRING, ID_CTX_NEW_FILE, UiText(L"Tạo tệp mới", L"New file"));
+    AppendMenuW(menu, MF_STRING, ID_CTX_NEW_FOLDER, UiText(L"Tạo thư mục mới\tF7", L"New folder\tF7"));
+    if (g_darkMode) {
+        MakeMenuDark(menu, false);
+        SetMenuBackgroundRecursive(menu);
+    }
+    const UINT command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
+        screenPoint.x, screenPoint.y, 0, g_hMainWnd, nullptr);
+    FreeMenuDrawData(menu);
+    DestroyMenu(menu);
+    if (command) SendMessageW(g_hMainWnd, WM_COMMAND, command, 0);
+}
+
 void ShowTreeContextMenu(HTREEITEM item, POINT screenPoint) {
     if (!item) return;
     TreeView_SelectItem(g_hTreeView, item);
@@ -2041,6 +2343,10 @@ void ShowTreeContextMenu(HTREEITEM item, POINT screenPoint) {
     AppendMenuW(menu, MF_STRING, ID_TREE_OPEN_ACTIVE, UiText(L"Mở trong khung đang dùng", L"Open in active pane"));
     AppendMenuW(menu, MF_STRING, ID_TREE_OPEN_LEFT, UiText(L"Mở trong khung trái", L"Open in left pane"));
     AppendMenuW(menu, MF_STRING, ID_TREE_OPEN_RIGHT, UiText(L"Mở trong khung phải", L"Open in right pane"));
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, ID_TREE_COPY, UiText(L"Sao chép\tCtrl+C", L"Copy\tCtrl+C"));
+    AppendMenuW(menu, MF_STRING, ID_TREE_CUT, UiText(L"Cắt\tCtrl+X", L"Cut\tCtrl+X"));
+    AppendMenuW(menu, MF_STRING, ID_TREE_PASTE, UiText(L"Dán\tCtrl+V", L"Paste\tCtrl+V"));
     if (g_darkMode) {
         MakeMenuDark(menu, false);
         SetMenuBackgroundRecursive(menu);
@@ -2052,6 +2358,9 @@ void ShowTreeContextMenu(HTREEITEM item, POINT screenPoint) {
     if (command == ID_TREE_OPEN_ACTIVE) LoadDirectory(g_activePane, path);
     else if (command == ID_TREE_OPEN_LEFT) LoadDirectory(0, path);
     else if (command == ID_TREE_OPEN_RIGHT) LoadDirectory(1, path);
+    else if (command == ID_TREE_COPY) CopyPathToCopyBuffer(path, false);
+    else if (command == ID_TREE_CUT) CopyPathToCopyBuffer(path, true);
+    else if (command == ID_TREE_PASTE) PasteIntoDirectory(path);
 }
 
 void ApplyTheme() {
@@ -2687,7 +2996,8 @@ LRESULT CALLBACK MainWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                     static_cast<short>(LOWORD(mousePos)),
                     static_cast<short>(HIWORD(mousePos))
                 };
-                ShowListContextMenu(paneIdx, item->iItem, screenPoint);
+                if (item->iItem >= 0) ShowListContextMenu(paneIdx, item->iItem, screenPoint);
+                else ShowEmptyListContextMenu(paneIdx, screenPoint);
             } else if (nmhdr->code == LVN_COLUMNCLICK) {
                 auto* lpnmlv = reinterpret_cast<NMLISTVIEW*>(lParam);
                 if (pane.sortColumn == lpnmlv->iSubItem) pane.sortAscending = !pane.sortAscending;
@@ -2705,12 +3015,20 @@ LRESULT CALLBACK MainWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 }
                 auto paths = GetSelectedPaths(paneIdx);
                 if (!paths.empty()) {
-                    auto* data = new HDropDataObject(std::move(paths));
+                    // Mặc định là sao chép; giữ Shift để di chuyển (áp dụng cả khi thả sang Explorer / ứng dụng khác)
+                    const DWORD preferredEffect = (GetKeyState(VK_SHIFT) & 0x8000)
+                        ? DROPEFFECT_MOVE : DROPEFFECT_COPY;
+                    auto* data = new HDropDataObject(std::move(paths), preferredEffect);
                     auto* source = new FileDragSource();
                     DWORD effect = DROPEFFECT_NONE;
                     DoDragDrop(data, source, DROPEFFECT_COPY | DROPEFFECT_MOVE, &effect);
                     data->Release();
                     source->Release();
+                    if (effect != DROPEFFECT_NONE) {
+                        // Thả vào ứng dụng khác có thể đã di chuyển tệp: nạp lại cả hai khung
+                        LoadDirectory(0, g_panes[0].currentDir, false, false);
+                        LoadDirectory(1, g_panes[1].currentDir, false, false);
+                    }
                 }
             } else if (nmhdr->code == LVN_KEYDOWN) {
                 auto* kd = reinterpret_cast<NMLVKEYDOWN*>(lParam);
@@ -2747,6 +3065,31 @@ LRESULT CALLBACK MainWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 TVHITTESTINFO hit{};
                 hit.pt = clientPoint;
                 ShowTreeContextMenu(TreeView_HitTest(g_hTreeView, &hit), screenPoint);
+            } else if (nmhdr->code == TVN_BEGINDRAGW) {
+                // Kéo một nhánh ở cây thư mục thả vào khung duyệt, Explorer hoặc ứng dụng khác
+                auto* drag = reinterpret_cast<NMTREEVIEWW*>(lParam);
+                TVITEMW info{};
+                info.mask = TVIF_PARAM;
+                info.hItem = drag->itemNew.hItem;
+                if (TreeView_GetItem(g_hTreeView, &info) && info.lParam) {
+                    const auto* node = reinterpret_cast<TreeNodeData*>(info.lParam);
+                    // Bỏ qua This PC và thư mục gốc ổ đĩa (C:\, D:\...)
+                    if (node->fullPath.size() > 3) {
+                        const DWORD preferredEffect = (GetKeyState(VK_SHIFT) & 0x8000)
+                            ? DROPEFFECT_MOVE : DROPEFFECT_COPY;
+                        std::vector<std::wstring> paths{ RemoveTrailingSlash(node->fullPath) };
+                        auto* data = new HDropDataObject(std::move(paths), preferredEffect);
+                        auto* source = new FileDragSource();
+                        DWORD effect = DROPEFFECT_NONE;
+                        DoDragDrop(data, source, DROPEFFECT_COPY | DROPEFFECT_MOVE, &effect);
+                        data->Release();
+                        source->Release();
+                        if (effect != DROPEFFECT_NONE) {
+                            LoadDirectory(0, g_panes[0].currentDir, false, false);
+                            LoadDirectory(1, g_panes[1].currentDir, false, false);
+                        }
+                    }
+                }
             } else if (nmhdr->code == TVN_ITEMEXPANDINGW) {
                 auto* pnmtv = reinterpret_cast<NMTREEVIEWW*>(lParam);
                 if (pnmtv->action == TVE_EXPAND) {
@@ -2869,6 +3212,30 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
                 case 'O':
                     HandleCommand(ID_CTX_OPEN);
                     continue;
+                case 'C': {
+                    const int focusPane = FocusedPaneIndex();
+                    if (focusPane >= 0) {
+                        CopySelectionToCopyBuffer(focusPane, false);
+                        continue;
+                    }
+                    break;
+                }
+                case 'X': {
+                    const int focusPane = FocusedPaneIndex();
+                    if (focusPane >= 0) {
+                        CopySelectionToCopyBuffer(focusPane, true);
+                        continue;
+                    }
+                    break;
+                }
+                case 'V': {
+                    const int focusPane = FocusedPaneIndex();
+                    if (focusPane >= 0) {
+                        PasteIntoPane(focusPane);
+                        continue;
+                    }
+                    break;
+                }
                 }
             }
             if (msg.wParam == VK_TAB && (GetFocus() == g_panes[0].hListView || GetFocus() == g_panes[1].hListView)) {
@@ -2877,6 +3244,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
                 UpdateStatusBar();
                 continue;
             }
+            if (msg.wParam == VK_F1) { HandleCommand(ID_MENU_ABOUT); continue; }
             if (msg.wParam == VK_F2) { HandleCommand(ID_BTN_F2); continue; }
             if (msg.wParam == VK_F3) { HandleCommand(ID_BTN_F3); continue; }
             if (msg.wParam == VK_F4) { HandleCommand(ID_BTN_F4); continue; }

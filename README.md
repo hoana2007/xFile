@@ -4,7 +4,7 @@
 
 **Trình quản lý tệp Windows gọn nhẹ – nhanh, trực quan và tối ưu thao tác**
 
-Quản lý tệp thuận tiện với hai khung duyệt độc lập, cây thư mục, xem trước nội dung và hỗ trợ tiếng Việt.
+Hai khung duyệt độc lập, cây thư mục, kéo thả hai chiều, phím tắt kiểu Norton Commander và hỗ trợ tiếng Việt.
 
 [**Tải xFile**](../../releases) · [Báo lỗi](../../issues) · [Đóng góp](../../pulls)
 
@@ -14,169 +14,211 @@ Quản lý tệp thuận tiện với hai khung duyệt độc lập, cây thư 
 
 ## Giới thiệu
 
-**xFile** là ứng dụng quản lý và xem trước tệp dành cho Windows, được phát triển bằng **C++20** và **Win32 API**. Phần mềm tập trung vào trải nghiệm gọn nhẹ, khả năng điều hướng nhanh và thao tác trực tiếp bằng bàn phím hoặc chuột.
+**xFile** là ứng dụng quản lý và xem trước tệp dành cho Windows, viết bằng **C++20** và **Win32 API** (không dùng framework ngoài, RAM thường trú ~27 MB). Giao diện gồm cây thư mục và hai khung duyệt tệp độc lập, cho phép xem, sao chép, cắt, di chuyển dữ liệu giữa các thư mục một cách nhanh chóng.
 
-Giao diện gồm cây thư mục và hai khung duyệt tệp độc lập, giúp bạn dễ dàng xem, sao chép hoặc di chuyển dữ liệu giữa các thư mục. xFile hỗ trợ đường dẫn Unicode, bao gồm tên tệp và thư mục tiếng Việt.
+xFile hỗ trợ đầy đủ đường dẫn Unicode, bao gồm tên tệp và thư mục tiếng Việt.
 
 ## Tính năng chính
 
-- **Dual-pane:** Duyệt hai thư mục song song trong hai khung độc lập.
-- **Folder Tree:** Cây thư mục hiển thị `This PC` và các ổ đĩa trên máy tính.
-- **Kéo thả:** Kéo thả tệp/thư mục giữa hai khung, cây thư mục và Windows Explorer.
-- **Preview tích hợp:** Xem trước nội dung ngay trong từng khung; có thể bật hoặc tắt trong menu **Xem / View**.
-- **Nhiều chế độ hiển thị:** Chi tiết, Danh sách và Lưới biểu tượng.
-- **Tìm kiếm nhanh:** Tìm tên tệp trong thư mục hiện tại bằng `F3`.
-- **Lịch sử điều hướng:** Lưu lịch sử và thư mục gần nhất của cả hai khung; khôi phục khi mở lại ứng dụng.
-- **Dark Mode:** Hỗ trợ giao diện tối.
-- **Song ngữ:** English (mặc định) và Tiếng Việt.
-- **Unicode:** Hỗ trợ đường dẫn và tên tệp/thư mục có dấu tiếng Việt.
+- **Dual-pane:** hai khung duyệt song song, `Tab` để chuyển khung hoạt động.
+- **Cây thư mục:** hiển thị `This PC`, các ổ đĩa và thư mục con, nạp lười (chỉ quét khi mở rộng nhánh).
+- **Kéo thả hai chiều:**
+  - Giữa hai khung duyệt (mặc định **sao chép**, giữ `Shift` khi kéo để **di chuyển**).
+  - Từ **cây thư mục** vào khung duyệt, vào cây, hoặc ra **Windows Explorer / ứng dụng khác**.
+  - Thả lên một **hàng thư mục** trong danh sách để chép vào chính thư mục đó (kể cả hàng `..`).
+  - Khi thả sang Explorer, xFile gửi kèm `Preferred DropEffect` nên Explorer thực hiện đúng copy/move thay vì tự đoán.
+- **Clipboard:** `Ctrl+C` (sao chép), `Ctrl+X` (cắt), `Ctrl+V` (dán). Dữ liệu cũng được ghi vào Clipboard theo chuẩn `CF_HDROP` nên dán được sang Explorer/ứng dụng khác.
+- **Dán tại chỗ tự đổi tên:** dán ngay trong thư mục nguồn sẽ tạo bản sao có tên `... - Copy`, nếu đã tồn tại thì `... - Copy (2)`, `... - Copy (3)`…
+- **Preview tích hợp:** xem nội dung tệp (tối đa 64 KB, nhị phân hiển thị hex) ngay trong từng khung; bật/tắt trong menu **Xem**.
+- **Chế độ hiển thị:** Chi tiết, Danh sách, Lưới biểu tượng; sắp xếp theo Tên / Loại / Kích thước / Ngày sửa đổi.
+- **Tìm kiếm nhanh:** `F3` tìm theo tên trong thư mục hiện tại; gõ ký tự khi danh sách đang focus để nhảy tới mục tương ứng.
+- **Lịch sử điều hướng:** lưu lịch sử và thư mục gần nhất của cả hai khung, khôi phục khi mở lại.
+- **Menu chuột phải:**
+  - Trên một mục: Mở, Đổi tên, Sao chép sang khung kia, Di chuyển sang khung kia, Đổi tên, Tạo thư mục, Xóa, **Thuộc tính** (hộp thoại Properties của Windows).
+  - Trên **vùng trống**: **Tạo tệp mới**, **Tạo thư mục mới**.
+  - Trên **cây thư mục**: Mở trong khung đang dùng/trái/phải, **Sao chép**, **Cắt**, **Dán** (tác động lên chính thư mục được bấm).
+- **Dark Mode**, **song ngữ** English/Tiếng Việt, **Unicode**.
 
-## Giao diện
+## Yêu cầu hệ thống
 
-> Có thể bổ sung ảnh chụp giao diện tại `docs/screenshots/` và thay đường dẫn ảnh bên dưới khi dự án có ảnh minh họa.
+- Windows 10 hoặc Windows 11 (x64).
+- Visual Studio 2022 với workload **Desktop development with C++**, hoặc toolchain MinGW-w64 (xem bên dưới).
+- CMake 3.20 trở lên.
 
-<!--
-<p align="center">
-  <img src="docs/screenshots/xfile-main.png" alt="Giao diện xFile" width="900">
-</p>
--->
+## Build trên Windows
 
-## Tải xuống và cài đặt
-
-xFile hiện được cung cấp dưới dạng ứng dụng Windows `.exe`. Nếu dự án chưa phát hành bộ cài đặt riêng, bạn có thể sử dụng bản chạy độc lập (portable) mà không cần cài đặt theo kiểu truyền thống.
-
-### Cách 1: Tải bản phát hành (khuyến nghị)
-
-1. Mở trang [Releases](../../releases) của dự án.
-2. Chọn phiên bản mới nhất.
-3. Trong phần **Assets**, tải gói dành cho Windows x64, thường có tên chứa `xFile` và `windows-x64`.
-4. Nếu tệp tải về là `.zip`, nhấn chuột phải và chọn **Extract All... / Giải nén tất cả**.
-5. Mở thư mục vừa giải nén và chạy `xFile.exe`.
-
-**Lưu ý:** Chỉ tải phần mềm từ trang phát hành chính thức của dự án. Nếu trang Releases chưa có phiên bản nào, hãy dùng Cách 2 để lấy bản build từ GitHub Actions hoặc tự biên dịch theo hướng dẫn bên dưới.
-
-### Cách 2: Tải bản build từ GitHub Actions
-
-Dự án có cấu hình GitHub Actions để build ứng dụng cho Windows x64 khi có sự kiện push, pull request hoặc khi workflow được chạy thủ công.
-
-1. Mở tab [Actions](../../actions).
-2. Chọn workflow build Windows tương ứng.
-3. Mở một lần chạy đã hoàn tất thành công (trạng thái **Success**).
-4. Tìm mục **Artifacts** ở cuối trang.
-5. Tải artifact có tên `xFile-windows-x64`.
-6. Giải nén tệp ZIP và chạy `xFile.exe`.
-
-Artifact chỉ xuất hiện khi workflow đã chạy và hoàn tất thành công. Tên workflow hoặc cách bố trí có thể thay đổi theo cấu hình repository.
-
-### Cách 3: Tự build từ mã nguồn
-
-**Yêu cầu**
-
-- Windows 10 hoặc Windows 11.
-- Visual Studio 2022.
-- Trong Visual Studio Installer, cài workload **Desktop development with C++**.
-- CMake phiên bản **3.20 trở lên**.
-- Git (nếu clone mã nguồn từ GitHub).
-
-**Các bước thực hiện**
-
-1. Clone repository hoặc tải mã nguồn về máy.
-2. Mở **Developer PowerShell for VS 2022**.
-3. Di chuyển đến thư mục gốc của dự án (thư mục chứa `CMakeLists.txt`).
-4. Chạy các lệnh:
+### Cách 1: Visual Studio 2022 (khuyến nghị)
 
 ```powershell
-cmake -S . -B build -A x64
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config Release
-```
-
-5. Sau khi build thành công, chạy tệp:
-
-```text
 build\Release\xFile.exe
 ```
 
-Nếu lệnh `cmake` không được nhận diện, hãy kiểm tra CMake đã được cài đặt và đã có trong `PATH`, hoặc mở Developer PowerShell của Visual Studio.
+### Cách 2: MinGW-w64 (dùng khi máy không có MSVC)
+
+```bash
+cmake -S . -B build -G "Unix Makefiles" \
+  -DCMAKE_MAKE_PROGRAM=/c/msys64/usr/bin/make.exe \
+  -DCMAKE_CXX_COMPILER=C:/msys64/ucrt64/bin/g++.exe \
+  -DCMAKE_RC_COMPILER=C:/msys64/ucrt64/bin/windres.exe
+cmake --build build --parallel
+build/xFile.exe
+```
+
+Bản dựng này chỉ dùng Win32 API + các thư viện hệ thống (`comctl32`, `shell32`, `shlwapi`, `ole32`, `user32`, `gdi32`), không cần runtime ngoài.
 
 ## Hướng dẫn sử dụng
 
-### Hai khung duyệt tệp
+### Điều hướng
 
-- Khung đang thao tác được gọi là **khung hoạt động**.
-- Nhấn `Tab` để chuyển giữa khung trái và khung phải.
-- Chọn thư mục hoặc ổ đĩa trên cây thư mục để điều hướng.
-- Có thể kéo thả mục giữa hai khung hoặc với Windows Explorer.
+- Nhấn `Tab` để chuyển giữa khung trái và khung phải; khung đang thao tác là **khung hoạt động**.
+- Gõ đường dẫn vào ô phía trên mỗi khung rồi `Enter` để nhảy trực tiếp.
+- Chọn thư mục trên cây để điều hướng khung hoạt động.
+- `Backspace` để lên thư mục cha; `Enter` hoặc nháy đúp để mở mục.
 
-### Sao chép tệp giữa hai khung
+### Sao chép / cắt / dán
 
 1. Chọn một hoặc nhiều tệp/thư mục ở khung nguồn.
-2. Nhấn `F5` để đưa các mục vào danh sách chờ sao chép nội bộ của xFile.
-3. Nhấn `Tab` để chuyển sang khung đích.
-4. Mở thư mục đích và nhấn `F9` để dán.
+2. `Ctrl+C` để **sao chép** hoặc `Ctrl+X` để **cắt**. Nội dung cũng được ghi vào Clipboard nên dán được sang Explorer.
+3. `Tab` sang khung đích, mở thư mục đích.
+4. `Ctrl+V` để **dán**. Nếu đang cắt, các mục sẽ được **di chuyển** và danh sách chờ được xóa sau khi dán.
 
-Danh sách chờ sao chép có thể được sử dụng để dán nhiều lần.
+**Dán tại chỗ:** dán ngay trong thư mục nguồn sẽ tạo bản sao có tên mới chứa chữ `Copy`:
 
-### Tìm kiếm và chọn nhanh
+```
+BaoCao.txt      ->  BaoCao - Copy.txt
+BaoCao.txt      ->  BaoCao - Copy (2).txt   (nếu bản Copy đã tồn tại)
+ThuMuc          ->  ThuMuc - Copy
+```
 
-- Nhấn `F3` để tìm kiếm tên tệp trong thư mục hiện tại.
-- Khi danh sách tệp đang được focus, gõ ký tự để chuyển đến mục có tên bắt đầu bằng ký tự đó.
-- Tính năng chọn nhanh không phân biệt chữ hoa và chữ thường. Gõ lặp ký tự đầu sẽ lần lượt chuyển qua các mục có cùng chữ cái bắt đầu.
+Nếu đang **cắt** mà dán lại đúng thư mục cũ, xFile không làm gì (không tạo bản sao, không báo lỗi) và chỉ xóa trạng thái cắt.
 
-### Xem trước và tùy chỉnh giao diện
+`F5` / `F9` là hai phím tương đương `Ctrl+C` / `Ctrl+V` của danh sách chờ nội bộ.
 
-- Mở menu **Xem / View** để bật hoặc tắt Preview.
-- Chọn chế độ **Chi tiết / Details**, **Danh sách / List** hoặc **Lưới biểu tượng / Icon Grid**.
-- Sử dụng menu giao diện để chuyển Dark Mode và ngôn ngữ English/Tiếng Việt.
-- Nhấn `F10` để bật hoặc tắt lịch sử thư mục.
+### Xem trước và tùy chỉnh
+
+- Menu **Xem**: bật/tắt Preview, Cây thư mục, Lịch sử thư mục, Giao diện tối, Ngôn ngữ.
+- Chế độ hiển thị: **Chi tiết / Danh sách / Lưới biểu tượng** (cũng có trong menu **Xem → Kiểu hiển thị**).
+- Kéo các thanh chia để đổi tỉ lệ Cây | Khung trái | Khung phải và chiều cao vùng Preview.
 
 ## Danh sách phím tắt
 
 | Phím | Chức năng |
 |---|---|
-| `F2` | Đổi tên tệp hoặc thư mục đang chọn |
+| `F1` | Mở hộp thoại Giới thiệu (Help → About) |
+| `F2` | Đổi tên mục đang chọn |
 | `F3` | Tìm kiếm trong thư mục hiện tại |
 | `F4` | Mở mục đang chọn bằng ứng dụng mặc định |
-| `F5` | Đưa mục đã chọn vào danh sách chờ sao chép |
-| `F6` | Di chuyển mục đã chọn sang khung bên kia |
+| `F5` / `Ctrl + C` | Sao chép mục đang chọn (đồng thời ghi vào Clipboard) |
+| `Ctrl + X` | Cắt mục đang chọn; dán ở thư mục khác sẽ di chuyển |
+| `F6` | Di chuyển mục sang khung bên kia |
 | `Shift + F6` | Đổi tên mục đang chọn |
 | `F7` | Tạo thư mục mới |
-| `F8` / `Delete` | Xóa mục đã chọn |
-| `F9` | Dán các mục đã đưa vào danh sách chờ bằng `F5` |
+| `F8` / `Delete` | Xóa mục đã chọn (vào Thùng rác; `Shift` để xóa vĩnh viễn) |
+| `F9` / `Ctrl + V` | Dán; dán tại chỗ sẽ tạo bản sao có tên `... - Copy` |
 | `F10` | Bật/tắt lịch sử thư mục |
 | `Alt + T` | Bật/tắt cây thư mục |
 | `Tab` | Chuyển đổi giữa hai khung |
-| `Ctrl + D` | Chế độ xem Chi tiết |
-| `Ctrl + L` | Chế độ xem Danh sách |
-| `Ctrl + G` | Chế độ xem Lưới biểu tượng |
+| `Ctrl + D` / `Ctrl + L` / `Ctrl + G` | Chế độ xem Chi tiết / Danh sách / Lưới biểu tượng |
 | `Ctrl + O` | Mở mục đang chọn |
+| `Backspace` | Lên thư mục cha |
 | `Alt + X` | Thoát xFile |
+
+## Menu
+
+Thanh menu rút gọn còn **Tệp · Xem · Lệnh · Công cụ · Trợ giúp**.
+
+Menu **Lệnh** gộp toàn bộ thao tác thường dùng, sắp theo nhóm:
+
+```
+Đổi tên              F2
+Tìm kiếm             F3
+Mở / Sửa             F4
+Di chuyển            F6
+──────────
+Tạo thư mục          F7
+Xóa                  F8
+Lịch sử thư mục      F10
+──────────
+Sao chép             F5 / Ctrl+C
+Cắt                  Ctrl+X
+Dán                  F9 / Ctrl+V
+```
 
 ## Dữ liệu và thiết lập
 
-xFile tự lưu một số thiết lập để khôi phục trạng thái làm việc ở lần khởi động tiếp theo.
+- **Vị trí:** `%LOCALAPPDATA%\xFile\settings.ini` (UTF-16, portable – không dùng Registry).
+- **Nội dung lưu:** chế độ hiển thị, ngôn ngữ, thư mục hiện tại và lịch sử điều hướng của hai khung.
+- **Gỡ bỏ:** đóng xFile và xóa thư mục chứa `xFile.exe`; muốn xóa cả thiết lập cá nhân thì xóa thêm `%LOCALAPPDATA%\xFile`.
 
-- **Vị trí lưu:** `%LOCALAPPDATA%\xFile\settings.ini`
-- **Dữ liệu lưu:** Chế độ hiển thị, ngôn ngữ, thư mục hiện tại và lịch sử điều hướng của hai khung.
-- **Gỡ ứng dụng:** Vì bản phát hành portable không cần trình cài đặt, bạn có thể đóng xFile và xóa thư mục chứa `xFile.exe`. Nếu muốn xóa cả thiết lập cá nhân, xóa thêm thư mục `%LOCALAPPDATA%\xFile`.
+## Bản Linux (Ubuntu) — đang hoàn thiện
 
-> Xóa thư mục thiết lập sẽ làm mất lịch sử và tùy chọn đã lưu. Thao tác này không xóa các tệp dữ liệu trong những thư mục bạn đã duyệt.
+Thư mục [`linux/`](linux/) chứa bản port **GTK3** cho Ubuntu, cùng cấu trúc hai khung + cây thư mục:
 
-## Báo lỗi và đóng góp
+- `linux/main.cpp` – toàn bộ ứng dụng (GTK3 / GIO, C++20).
+- `linux/CMakeLists.txt` – cấu hình build qua `pkg-config gtk+-3.0`.
+- `linux/build.sh` – script build Release.
 
-Nếu phát hiện lỗi hoặc muốn đề xuất tính năng:
+**Tính năng đã có trong mã nguồn Linux:** hai khung duyệt + cây thư mục nạp lười, thanh đường dẫn, sắp xếp theo cột, `Ctrl+C`/`Ctrl+X`/`Ctrl+V` (gồm dán tại chỗ `... - Copy`), `F1`–`F9`, `Tab`, `Backspace`, kéo thả `text/uri-list` giữa hai khung / từ cây / thả lên hàng thư mục / sang Nautilus, menu chuột phải trên mục và trên vùng trống (tạo tệp, tạo thư mục).
 
-- Tạo [Issue](../../issues) và mô tả cách tái hiện lỗi.
-- Gửi [Pull Request](../../pulls) nếu bạn muốn đóng góp mã nguồn.
+**Chưa port (có chủ ý):** preview nội dung tệp, chế độ tối, lịch sử thư mục `F10`, đồng bộ Clipboard với ứng dụng ngoài (kéo thả vẫn dùng được).
 
-Khi báo lỗi, hãy cung cấp phiên bản Windows, các bước thực hiện và thông báo lỗi (nếu có).
+**Trạng thái:** mã nguồn đã được biên dịch thành công (C++20 + GTK 3.24.52): **0 lỗi, 0 cảnh báo** với `-Wall -Wextra`, và ứng dụng khởi động, tạo cửa sổ bình thường. Lần build này thực hiện bằng chính bộ GTK3 trên MinGW-w64 (cùng source, cùng API `gtk+-3.0`) vì máy dựng hiện chưa có môi trường Linux — bản chạy trên Ubuntu được dựng tự động bằng workflow GitHub Actions bên dưới. Cách build thủ công trên Ubuntu:
+
+```bash
+sudo apt install build-essential cmake libgtk-3-dev
+cd linux && ./build.sh
+./build/xFile
+```
+
+### Build tự động trên Ubuntu (GitHub Actions)
+
+Workflow [`.github/workflows/linux.yml`](.github/workflows/linux.yml) dựng bản Linux trên `ubuntu-latest` mỗi khi push, mở pull request hoặc chạy tay:
+
+1. Cài `build-essential`, `cmake`, `libgtk-3-dev`, `xvfb`.
+2. In phiên bản `g++`, `cmake`, `gtk+-3.0` để đối chiếu.
+3. Chạy `linux/build.sh` (Release, `-Wall -Wextra`).
+4. **Smoke test headless:** chạy `xvfb-run -a ./build/xFile` trong 15 giây; job fail nếu ứng dụng thoát bất thường hoặc GTK báo `CRITICAL` khi khởi động.
+5. Đăng binary thành artifact **`xFile-linux-x64`**.
+
+Cách dùng:
+
+```bash
+# đẩy mã nguồn kèm workflow lên GitHub
+git add .github/workflows/linux.yml linux README.md
+git commit -m "Add Ubuntu GTK3 build"
+git push
+```
+
+Sau đó mở tab **Actions → Linux (Ubuntu) build**, chọn lần chạy mới nhất rồi tải `xFile-linux-x64` ở mục **Artifacts** cuối trang. Muốn chạy lại mà không cần commit: **Actions → Linux (Ubuntu) build → Run workflow**.
+
+> Binary sinh ra trên Ubuntu 24.04 cần GTK3 runtime (`sudo apt install libgtk-3-0`). Nếu chạy trên bản Ubuntu cũ hơn mà báo lỗi `GLIBC_2.xx not found`, hãy build lại bằng `linux/build.sh` ngay trên máy đó.
+
+## Cấu trúc dự án
+
+```
+CMakeLists.txt        cấu hình build cho Windows
+src/main.cpp          toàn bộ ứng dụng Win32 (UI, thao tác tệp, drag & drop, i18n)
+src/resources.rc      icon + manifest
+src/resource.h        ID tài nguyên
+linux/main.cpp        bản port GTK3 cho Ubuntu
+linux/CMakeLists.txt  cấu hình build cho Linux
+linux/build.sh        script build Linux
+.github/workflows/    CI: Windows (build.yml, c-cpp.yml) và Ubuntu GTK3 (linux.yml)
+```
 
 ## Công nghệ
 
 - **Ngôn ngữ:** C++20
-- **Nền tảng:** Windows
-- **API giao diện và hệ thống:** Win32 API, Windows Common Controls, Windows Shell API
-- **Build system:** CMake
-- **CI:** GitHub Actions (Windows x64)
+- **Windows:** Win32 API, Windows Common Controls, Shell API, OLE Drag & Drop, CMake
+- **Linux:** GTK3, GIO, CMake
+- **CI:** GitHub Actions (Windows x64, Ubuntu + GTK3)
+
+## Báo lỗi và đóng góp
+
+- Tạo [Issue](../../issues) kèm phiên bản Windows/Ubuntu, các bước tái hiện và thông báo lỗi.
+- Gửi [Pull Request](../../pulls) nếu muốn đóng góp mã nguồn.
 
 ## Giấy phép
 

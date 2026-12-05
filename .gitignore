@@ -1,0 +1,19 @@
+# Thư mục build
+/build/
+/linux/build/
+/out/
+
+# Binary
+*.exe
+*.o
+*.obj
+*.dll
+*.a
+*.lib
+*.pdb
+*.ilk
+
+# IDE
+.vs/
+.vscode/
+CMakeUserPresets.json

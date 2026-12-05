@@ -1,0 +1,57 @@
+name: Linux (Ubuntu) build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: GTK3 build on Ubuntu
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake libgtk-3-dev xvfb
+
+      - name: Show toolchain versions
+        run: |
+          g++ --version | head -n 1
+          cmake --version | head -n 1
+          pkg-config --modversion gtk+-3.0
+
+      - name: Build Release
+        working-directory: linux
+        run: |
+          chmod +x build.sh
+          ./build.sh
+
+      - name: Smoke test (headless)
+        working-directory: linux
+        run: |
+          code=0
+          timeout 15 xvfb-run -a ./build/xFile > smoke.log 2>&1 || code=$?
+          echo "exit code: $code"
+          cat smoke.log
+          # 124 = bị timeout trong khi vẫn đang chạy (tức là đã mở cửa sổ OK).
+          if [ "$code" -ne 0 ] && [ "$code" -ne 124 ]; then
+            echo "::error::xFile thoát bất thường (exit $code)"
+            exit 1
+          fi
+          if grep -q -E '^\(xFile:[0-9]+\): (Gtk-)?CRITICAL' smoke.log; then
+            echo "::error::Phát hiện lỗi CRITICAL của GTK khi khởi động"
+            exit 1
+          fi
+
+      - name: Upload Linux binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: xFile-linux-x64
+          path: linux/build/xFile
+          if-no-files-found: error
