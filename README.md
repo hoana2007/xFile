@@ -34,7 +34,7 @@ xFile hỗ trợ đầy đủ đường dẫn Unicode, bao gồm tên tệp và 
 - **Tìm kiếm nhanh:** `F3` tìm theo tên trong thư mục hiện tại; gõ ký tự khi danh sách đang focus để nhảy tới mục tương ứng.
 - **Lịch sử điều hướng:** lưu lịch sử và thư mục gần nhất của cả hai khung, khôi phục khi mở lại.
 - **Menu chuột phải:**
-  - Trên một mục: Mở, Đổi tên, Sao chép sang khung kia, Di chuyển sang khung kia, Đổi tên, Tạo thư mục, Xóa, **Thuộc tính** (hộp thoại Properties của Windows).
+  - Trên một mục: **menu ngữ cảnh gốc của Windows** (giống Explorer) — *Open*, *Open with*, *Send to*, *Cut*/*Copy*, *Create shortcut*, *Delete*, *Properties* và mục của phần mềm đã cài (7-Zip, Git…). xFile chèn thêm ở trên cùng: **Mở trong khung hiện tại**, **Sao chép sang khung bên kia**, **Di chuyển sang khung bên kia**.
   - Trên **vùng trống**: **Tạo tệp mới**, **Tạo thư mục mới**.
   - Trên **cây thư mục**: Mở trong khung đang dùng/trái/phải, **Sao chép**, **Cắt**, **Dán** (tác động lên chính thư mục được bấm).
 - **Dark Mode**, **song ngữ** English/Tiếng Việt, **Unicode**.
@@ -160,7 +160,7 @@ Thư mục [`linux/`](linux/) chứa bản port **GTK3** cho Ubuntu, cùng cấu
 - `linux/CMakeLists.txt` – cấu hình build qua `pkg-config gtk+-3.0`.
 - `linux/build.sh` – script build Release.
 
-**Tính năng đã có trong mã nguồn Linux:** hai khung duyệt + cây thư mục nạp lười, thanh đường dẫn, sắp xếp theo cột, `Ctrl+C`/`Ctrl+X`/`Ctrl+V` (gồm dán tại chỗ `... - Copy`), `F1`–`F9`, `Tab`, `Backspace`, kéo thả `text/uri-list` giữa hai khung / từ cây / thả lên hàng thư mục / sang Nautilus, menu chuột phải trên mục và trên vùng trống (tạo tệp, tạo thư mục).
+**Tính năng đã có trong mã nguồn Linux:** hai khung duyệt + cây thư mục nạp lười, thanh đường dẫn, sắp xếp theo cột, `Ctrl+C`/`Ctrl+X`/`Ctrl+V` (gồm dán tại chỗ `... - Copy`), `F1`–`F9`, `Tab`, `Backspace`, kéo thả `text/uri-list` giữa hai khung / từ cây / thả lên hàng thư mục / sang Nautilus, menu chuột phải trên mục (kèm **Open With** lấy danh sách ứng dụng theo loại tệp từ GIO, **Move to Trash**) và trên vùng trống (tạo tệp, tạo thư mục).
 
 **Chưa port (có chủ ý):** preview nội dung tệp, chế độ tối, lịch sử thư mục `F10`, đồng bộ Clipboard với ứng dụng ngoài (kéo thả vẫn dùng được).
 

@@ -2273,7 +2273,110 @@ HMENU CreateMainMenu() {
     return menu;
 }
 
+// ============================================================================
+// Menu ngữ cảnh gốc của Windows (IContextMenu) - giống Explorer
+// Mục "Open with", "Send to", "Properties", mục của phần mềm đã cài (7-Zip...) do
+// shell cung cấp. xFile chèn thêm vài mục riêng ở trên cùng.
+// ============================================================================
+constexpr UINT kShellCmdFirst = 40000;
+constexpr UINT kShellCmdLast = 49000;
+constexpr UINT kCtxOpenHere = 50001;
+constexpr UINT kCtxCopyToPane = 50002;
+constexpr UINT kCtxMoveToPane = 50003;
+
+// Trả về true nếu đã hiện menu gốc của Windows (không cần menu dự phòng).
+bool ShowShellItemContextMenu(int paneIdx, int itemIdx, POINT screenPoint) {
+    PaneState& pane = g_panes[paneIdx];
+    if (itemIdx < 0 || itemIdx >= static_cast<int>(pane.entries.size())) return false;
+
+    g_activePane = paneIdx;
+    SetFocus(pane.hListView);
+    if (!(ListView_GetItemState(pane.hListView, itemIdx, LVIS_SELECTED) & LVIS_SELECTED)) {
+        ListView_SetItemState(pane.hListView, -1, 0, LVIS_SELECTED | LVIS_FOCUSED);
+        ListView_SetItemState(pane.hListView, itemIdx, LVIS_SELECTED | LVIS_FOCUSED,
+            LVIS_SELECTED | LVIS_FOCUSED);
+    }
+    UpdateStatusBar();
+    UpdatePreview(paneIdx);
+
+    const std::vector<std::wstring> paths = GetSelectedPaths(paneIdx);
+    if (paths.empty()) return false;
+
+    PIDLIST_ABSOLUTE folderPidl = nullptr;
+    if (FAILED(SHParseDisplayName(pane.currentDir.c_str(), nullptr, &folderPidl, 0, nullptr)))
+        return false;
+    IShellFolder* folder = nullptr;
+    const HRESULT bindResult = SHBindToObject(nullptr, folderPidl, nullptr, IID_IShellFolder,
+        reinterpret_cast<void**>(&folder));
+    CoTaskMemFree(folderPidl);
+    if (FAILED(bindResult) || !folder) return false;
+
+    std::vector<PIDLIST_RELATIVE> pidls;
+    std::vector<PCUITEMID_CHILD> children;
+    for (const auto& path : paths) {
+        const size_t slash = path.find_last_of(L'\\');
+        std::wstring name = (slash == std::wstring::npos) ? path : path.substr(slash + 1);
+        PIDLIST_RELATIVE pidl = nullptr;
+        if (SUCCEEDED(folder->ParseDisplayName(g_hMainWnd, nullptr, name.data(), nullptr,
+                &pidl, nullptr))) {
+            pidls.push_back(pidl);
+            children.push_back(pidl);
+        }
+    }
+
+    IContextMenu* shellMenu = nullptr;
+    if (!pidls.empty()) {
+        folder->GetUIObjectOf(g_hMainWnd, static_cast<UINT>(pidls.size()),
+            children.data(), IID_IContextMenu, nullptr,
+            reinterpret_cast<void**>(&shellMenu));
+    }
+
+    bool shown = false;
+    HMENU menu = shellMenu ? CreatePopupMenu() : nullptr;
+    if (menu && SUCCEEDED(shellMenu->QueryContextMenu(menu, 0, kShellCmdFirst, kShellCmdLast,
+            CMF_NORMAL | CMF_EXPLORE))) {
+        // Chèn mục riêng của xFile lên đầu (chèn ngược để giữ đúng thứ tự)
+        InsertMenuW(menu, 0, MF_BYPOSITION | MF_SEPARATOR, 0, nullptr);
+        InsertMenuW(menu, 0, MF_BYPOSITION | MF_STRING, kCtxMoveToPane,
+            UiText(L"Di chuyển sang khung bên kia", L"Move to other pane"));
+        InsertMenuW(menu, 0, MF_BYPOSITION | MF_STRING, kCtxCopyToPane,
+            UiText(L"Sao chép sang khung bên kia", L"Copy to other pane"));
+        if (pane.entries[itemIdx].isDirectory) {
+            InsertMenuW(menu, 0, MF_BYPOSITION | MF_STRING, kCtxOpenHere,
+                UiText(L"Mở trong khung hiện tại", L"Open in this pane"));
+        }
+
+        const UINT command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
+            screenPoint.x, screenPoint.y, 0, g_hMainWnd, nullptr);
+        if (command == kCtxOpenHere) {
+            ActivateItem(paneIdx, itemIdx);
+        } else if (command == kCtxCopyToPane || command == kCtxMoveToPane) {
+            SendMessageW(g_hMainWnd, WM_COMMAND,
+                command == kCtxCopyToPane ? ID_CTX_COPY : ID_CTX_MOVE, 0);
+        } else if (command >= kShellCmdFirst && command <= kShellCmdLast) {
+            CMINVOKECOMMANDINFOEX info{};
+            info.cbSize = sizeof(info);
+            info.fMask = CMIC_MASK_ASYNCOK;
+            info.hwnd = g_hMainWnd;
+            info.lpVerb = MAKEINTRESOURCEA(command - kShellCmdFirst);
+            info.nShow = SW_SHOWNORMAL;
+            shellMenu->InvokeCommand(reinterpret_cast<LPCMINVOKECOMMANDINFO>(&info));
+            // Verb của shell có thể đã đổi tên/xóa/mở tệp: nạp lại cả hai khung
+            LoadDirectory(0, g_panes[0].currentDir, false, false);
+            LoadDirectory(1, g_panes[1].currentDir, false, false);
+        }
+        shown = true;
+    }
+
+    if (menu) DestroyMenu(menu);
+    if (shellMenu) shellMenu->Release();
+    folder->Release();
+    for (auto* pidl : pidls) CoTaskMemFree(pidl);
+    return shown;
+}
+
 void ShowListContextMenu(int paneIdx, int itemIdx, POINT screenPoint) {
+    if (ShowShellItemContextMenu(paneIdx, itemIdx, screenPoint)) return;
     PaneState& pane = g_panes[paneIdx];
     if (itemIdx < 0 || itemIdx >= static_cast<int>(pane.entries.size())) return;
     g_activePane = paneIdx;

@@ -761,6 +761,76 @@ void MenuActionNewFolder(GtkMenuItem*, gpointer) { CreateNewFolder(g_ctxPane); }
 void MenuActionNewFile(GtkMenuItem*, gpointer) { CreateNewFile(g_ctxPane); }
 void MenuActionOpen(GtkMenuItem*, gpointer) { OpenPath(g_ctxPath); }
 
+std::string MenuContentType(const std::string& path) {
+    if (IsDirectory(path)) return "inode/directory";
+    gboolean uncertain = FALSE;
+    gchar* type = g_content_type_guess(path.c_str(), nullptr, 0, &uncertain);
+    std::string result = type ? type : "application/octet-stream";
+    g_free(type);
+    return result;
+}
+
+// Mở tệp bằng ứng dụng người dùng chọn trong menu "Open With".
+void MenuActionOpenWith(GtkMenuItem* item, gpointer) {
+    const gchar* appId = static_cast<const gchar*>(g_object_get_data(G_OBJECT(item), "xfile-app-id"));
+    const gchar* mime = static_cast<const gchar*>(g_object_get_data(G_OBJECT(item), "xfile-mime"));
+    if (!appId || !mime) return;
+
+    GAppInfo* chosen = nullptr;
+    GList* apps = g_app_info_get_all_for_type(mime);
+    for (GList* node = apps; node; node = node->next) {
+        if (g_strcmp0(g_app_info_get_id(G_APP_INFO(node->data)), appId) == 0) {
+            chosen = G_APP_INFO(node->data);
+            break;
+        }
+    }
+    if (chosen) {
+        GFile* file = g_file_new_for_path(g_ctxPath.c_str());
+        GList* files = g_list_prepend(nullptr, file);
+        GError* error = nullptr;
+        if (!g_app_info_launch(chosen, files, nullptr, &error)) {
+            ShowError(error ? error->message : "Cannot open this file.");
+            if (error) g_error_free(error);
+        }
+        g_list_free(files);
+        g_object_unref(file);
+    } else {
+        ShowError("That application is no longer available.");
+    }
+    g_list_free_full(apps, g_object_unref);
+}
+
+// Thêm mục "Open With" với danh sách ứng dụng cho loại tệp (giống menu mặc định).
+void AppendOpenWithMenu(GtkWidget* menu, const std::string& path) {
+    const std::string mime = MenuContentType(path);
+    GList* apps = g_app_info_get_all_for_type(mime.c_str());
+    if (!apps) return;
+
+    GtkWidget* submenu = gtk_menu_new();
+    int count = 0;
+    for (GList* node = apps; node; node = node->next) {
+        GAppInfo* app = G_APP_INFO(node->data);
+        const gchar* id = g_app_info_get_id(app);
+        const gchar* name = g_app_info_get_display_name(app);
+        if (!id || !name || !g_app_info_should_show(app)) continue;
+        GtkWidget* entry = gtk_menu_item_new_with_label(name);
+        g_object_set_data_full(G_OBJECT(entry), "xfile-app-id", g_strdup(id), g_free);
+        g_object_set_data_full(G_OBJECT(entry), "xfile-mime", g_strdup(mime.c_str()), g_free);
+        g_signal_connect(entry, "activate", G_CALLBACK(MenuActionOpenWith), nullptr);
+        gtk_menu_shell_append(GTK_MENU_SHELL(submenu), entry);
+        ++count;
+    }
+    g_list_free_full(apps, g_object_unref);
+    if (count == 0) {
+        gtk_widget_destroy(submenu);
+        return;
+    }
+
+    GtkWidget* title = gtk_menu_item_new_with_label("Open With");
+    gtk_menu_item_set_submenu(GTK_MENU_ITEM(title), submenu);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), title);
+}
+
 void AppendMenuItem(GtkWidget* menu, const char* label, GCallback callback) {
     GtkWidget* item = gtk_menu_item_new_with_label(label);
     g_signal_connect(item, "activate", callback, nullptr);
@@ -772,13 +842,14 @@ void ShowItemMenu(int paneIdx, const std::string& path, GdkEventButton* event) {
     g_ctxPath = path;
     GtkWidget* menu = gtk_menu_new();
     AppendMenuItem(menu, "Open", G_CALLBACK(MenuActionOpen));
+    AppendOpenWithMenu(menu, path);
     AppendMenuItem(menu, "Rename (F2)", G_CALLBACK(MenuActionRename));
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
     AppendMenuItem(menu, "Copy (Ctrl+C)", G_CALLBACK(MenuActionCopy));
     AppendMenuItem(menu, "Cut (Ctrl+X)", G_CALLBACK(MenuActionCut));
     AppendMenuItem(menu, "Paste into this folder", G_CALLBACK(MenuActionPasteInto));
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
-    AppendMenuItem(menu, "Delete (F8)", G_CALLBACK(MenuActionDelete));
+    AppendMenuItem(menu, "Move to Trash (F8)", G_CALLBACK(MenuActionDelete));
     AppendMenuItem(menu, "New folder (F7)", G_CALLBACK(MenuActionNewFolder));
     AppendMenuItem(menu, "New file", G_CALLBACK(MenuActionNewFile));
     gtk_widget_show_all(menu);
