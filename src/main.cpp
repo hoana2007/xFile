@@ -1606,6 +1606,7 @@ std::wstring DropTargetDirectory(HWND target, POINTL point) {
 class FileDropTarget final : public IDropTarget {
 public:
     explicit FileDropTarget(HWND target) : target_(target) {}
+    ~FileDropTarget() { ClearTreeHighlight(); }
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** object) override {
         if (!object) return E_POINTER;
         if (iid == IID_IUnknown || iid == IID_IDropTarget) {
@@ -1628,12 +1629,14 @@ public:
         if (!canAccept_ && effect) *effect = DROPEFFECT_NONE;
         return S_OK;
     }
-    HRESULT STDMETHODCALLTYPE DragOver(DWORD keys, POINTL, DWORD* effect) override {
+    HRESULT STDMETHODCALLTYPE DragOver(DWORD keys, POINTL point, DWORD* effect) override {
         if (!effect) return E_POINTER;
-        if (!canAccept_) {
+        if (!canAccept_ || DropTargetDirectory(target_, point).empty()) {
+            ClearTreeHighlight();
             *effect = DROPEFFECT_NONE;
             return S_OK;
         }
+        UpdateTreeHighlight(point);
         const DWORD desired = (keys & MK_SHIFT) ? DROPEFFECT_MOVE : DROPEFFECT_COPY;
         if (*effect & desired) *effect = desired;
         else if (*effect & DROPEFFECT_COPY) *effect = DROPEFFECT_COPY;
@@ -1643,6 +1646,7 @@ public:
     }
     HRESULT STDMETHODCALLTYPE DragLeave() override {
         canAccept_ = false;
+        ClearTreeHighlight();
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE Drop(IDataObject* data, DWORD keys, POINTL point, DWORD* effect) override {
@@ -1684,12 +1688,54 @@ public:
         ExecuteFileOperation(selectedEffect == DROPEFFECT_MOVE ? FO_MOVE : FO_COPY, paths, destination);
         *effect = selectedEffect;
         canAccept_ = false;
+        ClearTreeHighlight();
         return S_OK;
     }
 private:
+    // Tô sáng thư mục đích khi kéo lên cây thư mục (giống Explorer)
+    void ClearTreeHighlight() {
+        if (highlightTree_ && highlightItem_ && IsWindow(highlightTree_)) {
+            TVITEMW set{};
+            set.mask = TVIF_STATE;
+            set.hItem = highlightItem_;
+            set.stateMask = TVIS_DROPHILITED;
+            set.state = 0;
+            TreeView_SetItem(highlightTree_, &set);
+        }
+        highlightTree_ = nullptr;
+        highlightItem_ = nullptr;
+    }
+    void UpdateTreeHighlight(POINTL point) {
+        HTREEITEM item = nullptr;
+        if (target_ == g_hTreeView) {
+            POINT client{ point.x, point.y };
+            ScreenToClient(target_, &client);
+            TVHITTESTINFO hit{};
+            hit.pt = client;
+            item = TreeView_HitTest(target_, &hit);
+            TVITEMW info{};
+            info.mask = TVIF_PARAM;
+            info.hItem = item;
+            if (!item || !TreeView_GetItem(target_, &info) || !info.lParam) item = nullptr;
+        }
+        if (item == highlightItem_ && (highlightTree_ == nullptr || highlightTree_ == target_)) return;
+        ClearTreeHighlight();
+        if (item) {
+            TVITEMW set{};
+            set.mask = TVIF_STATE;
+            set.hItem = item;
+            set.stateMask = TVIS_DROPHILITED;
+            set.state = TVIS_DROPHILITED;
+            TreeView_SetItem(target_, &set);
+            highlightTree_ = target_;
+            highlightItem_ = item;
+        }
+    }
     LONG refs_ = 1;
     HWND target_ = nullptr;
     bool canAccept_ = false;
+    HWND highlightTree_ = nullptr;
+    HTREEITEM highlightItem_ = nullptr;
 };
 
 void RegisterDropTargets() {
@@ -2413,11 +2459,71 @@ void ShowListContextMenu(int paneIdx, int itemIdx, POINT screenPoint) {
     if (command) SendMessageW(g_hMainWnd, WM_COMMAND, command, 0);
 }
 
+// Menu nền gốc của Windows (Xem, Sắp xếp, Làm mới, Dán, Tạo mới, Thuộc tính...).
+// Trả về true nếu đã hiện menu gốc (không cần menu dự phòng).
+bool ShowShellBackgroundContextMenu(int paneIdx, POINT screenPoint) {
+    PaneState& pane = g_panes[paneIdx];
+    PIDLIST_ABSOLUTE folderPidl = nullptr;
+    if (FAILED(SHParseDisplayName(pane.currentDir.c_str(), nullptr, &folderPidl, 0, nullptr)))
+        return false;
+    IShellFolder* folder = nullptr;
+    const HRESULT bindResult = SHBindToObject(nullptr, folderPidl, nullptr, IID_IShellFolder,
+        reinterpret_cast<void**>(&folder));
+    CoTaskMemFree(folderPidl);
+    if (FAILED(bindResult) || !folder) return false;
+
+    IContextMenu* shellMenu = nullptr;
+    const HRESULT viewResult = folder->CreateViewObject(g_hMainWnd, IID_IContextMenu,
+        reinterpret_cast<void**>(&shellMenu));
+    folder->Release();
+    if (FAILED(viewResult) || !shellMenu) return false;
+
+    HMENU menu = CreatePopupMenu();
+    if (!menu) {
+        shellMenu->Release();
+        return false;
+    }
+
+    bool shown = false;
+    if (SUCCEEDED(shellMenu->QueryContextMenu(menu, 0, kShellCmdFirst, kShellCmdLast,
+            CMF_NORMAL | CMF_EXPLORE))) {
+        // Giữ mục tạo tệp/thư mục của xFile ở đầu menu
+        InsertMenuW(menu, 0, MF_BYPOSITION | MF_SEPARATOR, 0, nullptr);
+        InsertMenuW(menu, 0, MF_BYPOSITION | MF_STRING, ID_CTX_NEW_FOLDER,
+            UiText(L"Tạo thư mục mới\tF7", L"New folder\tF7"));
+        InsertMenuW(menu, 0, MF_BYPOSITION | MF_STRING, ID_CTX_NEW_FILE,
+            UiText(L"Tạo tệp mới", L"New file"));
+
+        const UINT command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
+            screenPoint.x, screenPoint.y, 0, g_hMainWnd, nullptr);
+        if (command == ID_CTX_NEW_FILE || command == ID_CTX_NEW_FOLDER) {
+            SendMessageW(g_hMainWnd, WM_COMMAND, command, 0);
+        } else if (command >= kShellCmdFirst && command <= kShellCmdLast) {
+            CMINVOKECOMMANDINFOEX info{};
+            info.cbSize = sizeof(info);
+            info.fMask = CMIC_MASK_ASYNCOK;
+            info.hwnd = g_hMainWnd;
+            info.lpVerb = MAKEINTRESOURCEA(command - kShellCmdFirst);
+            info.nShow = SW_SHOWNORMAL;
+            shellMenu->InvokeCommand(reinterpret_cast<LPCMINVOKECOMMANDINFO>(&info));
+            // Verb của shell (Dán, Tạo mới, Làm mới...) có thể đổi nội dung thư mục
+            LoadDirectory(0, g_panes[0].currentDir, false, false);
+            LoadDirectory(1, g_panes[1].currentDir, false, false);
+        }
+        shown = true;
+    }
+
+    DestroyMenu(menu);
+    shellMenu->Release();
+    return shown;
+}
+
 // Menu chuột phải tại vùng trống của danh sách (không có mục nào dưới con trỏ)
 void ShowEmptyListContextMenu(int paneIdx, POINT screenPoint) {
     g_activePane = paneIdx;
     SetFocus(g_panes[paneIdx].hListView);
     UpdateStatusBar();
+    if (ShowShellBackgroundContextMenu(paneIdx, screenPoint)) return;
 
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING, ID_CTX_NEW_FILE, UiText(L"Tạo tệp mới", L"New file"));
@@ -3362,6 +3468,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
             }
             if (msg.wParam == VK_F9) { HandleCommand(ID_BTN_F9); continue; }
             if (msg.wParam == VK_F10) { HandleCommand(ID_VIEW_HISTORY); continue; }
+            if (msg.message == WM_SYSKEYDOWN && altPressed && !controlPressed && msg.wParam == VK_UP) {
+                NavigateUp(g_activePane);
+                continue;
+            }
             if (msg.message == WM_SYSKEYDOWN && (msg.wParam == 'T' || msg.wParam == 't')) {
                 HandleCommand(ID_BTN_TREE);
                 continue;

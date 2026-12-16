@@ -24,8 +24,10 @@ xFile hỗ trợ đầy đủ đường dẫn Unicode, bao gồm tên tệp và 
 - **Cây thư mục:** hiển thị `This PC`, các ổ đĩa và thư mục con, nạp lười (chỉ quét khi mở rộng nhánh).
 - **Kéo thả hai chiều:**
   - Giữa hai khung duyệt (mặc định **sao chép**, giữ `Shift` khi kéo để **di chuyển**).
-  - Từ **cây thư mục** vào khung duyệt, vào cây, hoặc ra **Windows Explorer / ứng dụng khác**.
+  - Thả tệp/thư mục lên một **thư mục ở Cây thư mục** để chép vào thư mục đó (thư mục đích được tô sáng khi kéo lên).
+  - Từ **cây thư mục** vào khung duyệt, vào cây, hoặc ra **Windows Explorer / màn hình nền / ứng dụng khác**.
   - Thả lên một **hàng thư mục** trong danh sách để chép vào chính thư mục đó (kể cả hàng `..`).
+  - Nhận tệp/thư mục kéo **từ Explorer, màn hình nền hoặc ứng dụng khác** vào khung duyệt và Cây thư mục.
   - Khi thả sang Explorer, xFile gửi kèm `Preferred DropEffect` nên Explorer thực hiện đúng copy/move thay vì tự đoán.
 - **Clipboard:** `Ctrl+C` (sao chép), `Ctrl+X` (cắt), `Ctrl+V` (dán). Dữ liệu cũng được ghi vào Clipboard theo chuẩn `CF_HDROP` nên dán được sang Explorer/ứng dụng khác.
 - **Dán tại chỗ tự đổi tên:** dán ngay trong thư mục nguồn sẽ tạo bản sao có tên `... - Copy`, nếu đã tồn tại thì `... - Copy (2)`, `... - Copy (3)`…
@@ -35,7 +37,7 @@ xFile hỗ trợ đầy đủ đường dẫn Unicode, bao gồm tên tệp và 
 - **Lịch sử điều hướng:** lưu lịch sử và thư mục gần nhất của cả hai khung, khôi phục khi mở lại.
 - **Menu chuột phải:**
   - Trên một mục: **menu ngữ cảnh gốc của Windows** (giống Explorer) — *Open*, *Open with*, *Send to*, *Cut*/*Copy*, *Create shortcut*, *Delete*, *Properties* và mục của phần mềm đã cài (7-Zip, Git…). xFile chèn thêm ở trên cùng: **Mở trong khung hiện tại**, **Sao chép sang khung bên kia**, **Di chuyển sang khung bên kia**.
-  - Trên **vùng trống**: **Tạo tệp mới**, **Tạo thư mục mới**.
+  - Trên **vùng trống**: **menu nền gốc của Windows** (giống Explorer) — *Xem*, *Sắp xếp theo*, *Làm mới*, *Dán*, *Tạo mới*, *Thuộc tính*… xFile vẫn giữ **Tạo tệp mới** và **Tạo thư mục mới** ở đầu menu.
   - Trên **cây thư mục**: Mở trong khung đang dùng/trái/phải, **Sao chép**, **Cắt**, **Dán** (tác động lên chính thư mục được bấm).
 - **Dark Mode**, **song ngữ** English/Tiếng Việt, **Unicode**.
 
@@ -75,7 +77,7 @@ Bản dựng này chỉ dùng Win32 API + các thư viện hệ thống (`comctl
 - Nhấn `Tab` để chuyển giữa khung trái và khung phải; khung đang thao tác là **khung hoạt động**.
 - Gõ đường dẫn vào ô phía trên mỗi khung rồi `Enter` để nhảy trực tiếp.
 - Chọn thư mục trên cây để điều hướng khung hoạt động.
-- `Backspace` để lên thư mục cha; `Enter` hoặc nháy đúp để mở mục.
+- `Backspace` hoặc `Alt + ↑` để lên thư mục cha; `Enter` hoặc nháy đúp để mở mục.
 
 ### Sao chép / cắt / dán
 
@@ -122,7 +124,7 @@ Nếu đang **cắt** mà dán lại đúng thư mục cũ, xFile không làm g�
 | `Tab` | Chuyển đổi giữa hai khung |
 | `Ctrl + D` / `Ctrl + L` / `Ctrl + G` | Chế độ xem Chi tiết / Danh sách / Lưới biểu tượng |
 | `Ctrl + O` | Mở mục đang chọn |
-| `Backspace` | Lên thư mục cha |
+| `Backspace` / `Alt + ↑` | Lên thư mục cha |
 | `Alt + X` | Thoát xFile |
 
 ## Menu
@@ -160,7 +162,7 @@ Thư mục [`linux/`](linux/) chứa bản port **GTK3** cho Ubuntu, cùng cấu
 - `linux/CMakeLists.txt` – cấu hình build qua `pkg-config gtk+-3.0`.
 - `linux/build.sh` – script build Release.
 
-**Tính năng đã có trong mã nguồn Linux:** hai khung duyệt + cây thư mục nạp lười, thanh đường dẫn, sắp xếp theo cột, `Ctrl+C`/`Ctrl+X`/`Ctrl+V` (gồm dán tại chỗ `... - Copy`), `F1`–`F9`, `Tab`, `Backspace`, kéo thả `text/uri-list` giữa hai khung / từ cây / thả lên hàng thư mục / sang Nautilus, menu chuột phải trên mục (kèm **Open With** lấy danh sách ứng dụng theo loại tệp từ GIO, **Move to Trash**) và trên vùng trống (tạo tệp, tạo thư mục).
+**Tính năng đã có trong mã nguồn Linux:** hai khung duyệt + cây thư mục nạp lười, thanh đường dẫn, sắp xếp theo cột, `Ctrl+C`/`Ctrl+X`/`Ctrl+V` (gồm dán tại chỗ `... - Copy`), `F1`–`F9`, `Tab`, `Backspace`, `Alt + ↑`, kéo thả `text/uri-list` giữa hai khung / từ cây / thả lên hàng thư mục / **thả vào thư mục ở Cây** / sang Nautilus, màn hình nền, và nhận kéo thả từ ứng dụng ngoài, menu chuột phải trên mục (kèm **Open With** lấy danh sách ứng dụng theo loại tệp từ GIO, **Move to Trash**) và trên vùng trống (tạo tệp, tạo thư mục).
 
 **Chưa port (có chủ ý):** preview nội dung tệp, chế độ tối, lịch sử thư mục `F10`, đồng bộ Clipboard với ứng dụng ngoài (kéo thả vẫn dùng được).
 

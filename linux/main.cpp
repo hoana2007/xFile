@@ -64,6 +64,7 @@ std::vector<std::string> g_copyBuffer;
 bool g_copyIsCut = false;
 
 std::string g_dropTargetDir;  // thư mục đích khi kéo lên một hàng thư mục
+std::string g_treeDropDir;    // thư mục đích khi kéo lên một nhánh ở Cây
 std::string g_ctxPath;        // đường dẫn của mục được chuột phải
 int g_ctxPane = 0;
 
@@ -979,22 +980,56 @@ void OnTreeDragDataGet(GtkWidget*, GdkDragContext*, GtkSelectionData* data, guin
     g_free(uri);
 }
 
+// Kéo tệp/thư mục lên một nhánh trong Cây: nhớ thư mục đích và tô sáng hàng đó
+gboolean OnTreeDragMotion(GtkWidget* widget, GdkDragContext*, gint x, gint y, guint, gpointer) {
+    GtkTreePath* path = nullptr;
+    GtkTreeViewDropPosition position = GTK_TREE_VIEW_DROP_BEFORE;
+    std::string dest;
+    if (gtk_tree_view_get_dest_row_at_pos(GTK_TREE_VIEW(widget), x, y, &path, &position) && path) {
+        GtkTreeIter iter;
+        if (gtk_tree_model_get_iter(GTK_TREE_MODEL(g_treeStore), &iter, path))
+            dest = TreePathOfIter(&iter);
+        if (!dest.empty() && IsDirectory(dest)) {
+            gtk_tree_view_set_drag_dest_row(GTK_TREE_VIEW(widget), path, GTK_TREE_VIEW_DROP_INTO_OR_BEFORE);
+        } else {
+            dest.clear();
+            gtk_tree_view_set_drag_dest_row(GTK_TREE_VIEW(widget), nullptr, GTK_TREE_VIEW_DROP_BEFORE);
+        }
+        gtk_tree_path_free(path);
+    } else {
+        gtk_tree_view_set_drag_dest_row(GTK_TREE_VIEW(widget), nullptr, GTK_TREE_VIEW_DROP_BEFORE);
+    }
+    g_treeDropDir = dest;
+    return FALSE;
+}
+
+void OnTreeDragLeave(GtkWidget* widget, GdkDragContext*, guint, gpointer) {
+    g_treeDropDir.clear();
+    gtk_tree_view_set_drag_dest_row(GTK_TREE_VIEW(widget), nullptr, GTK_TREE_VIEW_DROP_BEFORE);
+}
+
 void OnTreeDragDataReceived(GtkWidget*, GdkDragContext* context, gint, gint, GtkSelectionData* data,
     guint, guint, gpointer) {
+    std::string destination = g_treeDropDir;
+    g_treeDropDir.clear();
+    gtk_tree_view_set_drag_dest_row(GTK_TREE_VIEW(g_tree), nullptr, GTK_TREE_VIEW_DROP_BEFORE);
+
     gchar** uris = gtk_selection_data_get_uris(data);
     if (!uris) return;
     const std::vector<std::string> sources = UrisToPaths(uris);
     g_strfreev(uris);
 
-    GtkTreeSelection* selection = gtk_tree_view_get_selection(GTK_TREE_VIEW(g_tree));
-    GtkTreeModel* model = nullptr;
-    GList* rows = gtk_tree_selection_get_selected_rows(selection, &model);
-    std::string destination;
-    if (rows) {
-        GtkTreeIter iter;
-        if (gtk_tree_model_get_iter(model, &iter, static_cast<GtkTreePath*>(rows->data)))
-            destination = TreePathOfIter(&iter);
-        g_list_free_full(rows, reinterpret_cast<GDestroyNotify>(gtk_tree_path_free));
+    if (destination.empty()) {
+        // Dự phòng: dùng nhánh đang được chọn trong Cây
+        GtkTreeSelection* selection = gtk_tree_view_get_selection(GTK_TREE_VIEW(g_tree));
+        GtkTreeModel* model = nullptr;
+        GList* rows = gtk_tree_selection_get_selected_rows(selection, &model);
+        if (rows) {
+            GtkTreeIter iter;
+            if (gtk_tree_model_get_iter(model, &iter, static_cast<GtkTreePath*>(rows->data)))
+                destination = TreePathOfIter(&iter);
+            g_list_free_full(rows, reinterpret_cast<GDestroyNotify>(gtk_tree_path_free));
+        }
     }
     if (destination.empty() || sources.empty()) return;
 
@@ -1107,9 +1142,15 @@ gboolean OnWindowKeyPress(GtkWidget*, GdkEventKey* event, gpointer) {
     const guint key = event->keyval;
     const bool ctrl = (event->state & GDK_CONTROL_MASK) != 0;
     const bool shift = (event->state & GDK_SHIFT_MASK) != 0;
+    const bool alt = (event->state & GDK_MOD1_MASK) != 0;
 
     GtkWidget* focus = gtk_window_get_focus(GTK_WINDOW(g_window));
-    if (focus && GTK_IS_ENTRY(focus) && !ctrl) return FALSE;
+    if (focus && GTK_IS_ENTRY(focus) && !ctrl && !alt) return FALSE;
+
+    if (alt && !ctrl && key == GDK_KEY_Up) {
+        ReloadPane(g_activePane, ParentDir(g_panes[g_activePane].dir));
+        return TRUE;
+    }
 
     if (ctrl && (key == GDK_KEY_c || key == GDK_KEY_C)) {
         CopySelection(g_activePane, false);
@@ -1307,6 +1348,8 @@ int main(int argc, char** argv) {
     gtk_drag_dest_set(g_tree, GTK_DEST_DEFAULT_ALL, g_dragTargets, 1,
         static_cast<GdkDragAction>(GDK_ACTION_COPY | GDK_ACTION_MOVE));
     g_signal_connect(g_tree, "drag-data-received", G_CALLBACK(OnTreeDragDataReceived), nullptr);
+    g_signal_connect(g_tree, "drag-motion", G_CALLBACK(OnTreeDragMotion), nullptr);
+    g_signal_connect(g_tree, "drag-leave", G_CALLBACK(OnTreeDragLeave), nullptr);
     g_signal_connect(g_tree, "row-expanded", G_CALLBACK(OnTreeRowExpanded), nullptr);
     g_signal_connect(gtk_tree_view_get_selection(GTK_TREE_VIEW(g_tree)), "changed",
         G_CALLBACK(OnTreeSelectionChanged), nullptr);
