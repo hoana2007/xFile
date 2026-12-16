@@ -2559,22 +2559,7 @@ std::wstring NormalizeMenuLabel(std::wstring text) {
     return text;
 }
 
-// Bỏ mục menu (kể cả menu con) có nhãn trùng với một trong các nhãn đã chuẩn hóa.
-void RemoveMenuItemByLabels(HMENU menu, std::initializer_list<const wchar_t*> labels) {
-    bool removed = false;
-    for (int i = GetMenuItemCount(menu) - 1; i >= 0; --i) {
-        wchar_t buffer[128]{};
-        GetMenuStringW(menu, i, buffer, 128, MF_BYPOSITION);
-        const std::wstring label = NormalizeMenuLabel(buffer);
-        for (const wchar_t* target : labels) {
-            if (label == target) {
-                RemoveMenu(menu, i, MF_BYPOSITION);
-                removed = true;
-                break;
-            }
-        }
-    }
-    if (!removed) return;
+void CollapseMenuSeparators(HMENU menu) {
     bool previousSeparator = true;
     for (int i = 0; i < GetMenuItemCount(menu);) {
         const UINT state = GetMenuState(menu, i, MF_BYPOSITION);
@@ -2592,6 +2577,48 @@ void RemoveMenuItemByLabels(HMENU menu, std::initializer_list<const wchar_t*> la
     const int count = GetMenuItemCount(menu);
     if (count > 0 && (GetMenuState(menu, count - 1, MF_BYPOSITION) & MF_SEPARATOR))
         RemoveMenu(menu, count - 1, MF_BYPOSITION);
+}
+
+// Bỏ mục menu (kể cả menu con) có nhãn trùng với một trong các nhãn đã chuẩn hóa.
+void RemoveMenuItemByLabels(HMENU menu, std::initializer_list<const wchar_t*> labels) {
+    bool removed = false;
+    for (int i = GetMenuItemCount(menu) - 1; i >= 0; --i) {
+        wchar_t buffer[128]{};
+        GetMenuStringW(menu, i, buffer, 128, MF_BYPOSITION);
+        const std::wstring label = NormalizeMenuLabel(buffer);
+        for (const wchar_t* target : labels) {
+            if (label == target) {
+                RemoveMenu(menu, i, MF_BYPOSITION);
+                removed = true;
+                break;
+            }
+        }
+    }
+    if (removed) CollapseMenuSeparators(menu);
+}
+
+bool IsMenuEmpty(HMENU menu) {
+    for (int i = 0; i < GetMenuItemCount(menu); ++i) {
+        const UINT state = GetMenuState(menu, i, MF_BYPOSITION);
+        if (state & MF_SEPARATOR) continue;
+        wchar_t buffer[128]{};
+        GetMenuStringW(menu, i, buffer, 128, MF_BYPOSITION);
+        if (!NormalizeMenuLabel(buffer).empty()) return false;
+    }
+    return true;
+}
+
+// Bỏ các menu con rỗng (ví dụ "Give access to" khi shell không cung cấp mục nào).
+void RemoveEmptySubmenus(HMENU menu) {
+    bool removed = false;
+    for (int i = GetMenuItemCount(menu) - 1; i >= 0; --i) {
+        HMENU submenu = GetSubMenu(menu, i);
+        if (submenu && IsMenuEmpty(submenu)) {
+            RemoveMenu(menu, i, MF_BYPOSITION);
+            removed = true;
+        }
+    }
+    if (removed) CollapseMenuSeparators(menu);
 }
 
 // Menu nền gốc của Windows (Xem, Sắp xếp, Làm mới, Thuộc tính...).
@@ -2624,6 +2651,8 @@ bool ShowShellBackgroundContextMenu(int paneIdx, POINT screenPoint) {
             CMF_NORMAL | CMF_EXPLORE))) {
         // Bỏ mục "Dán" và "Tạo mới" của shell để tránh trùng lặp và menu "New" rỗng.
         RemoveMenuItemByLabels(menu, { L"paste", L"dán", L"new", L"mới", L"tạo mới", L"tạo mục mới" });
+        // Bỏ các menu con rỗng của shell (như "Give access to").
+        RemoveEmptySubmenus(menu);
 
         // Dùng mục Dán / Tạo mới của xFile ở đầu menu.
         InsertMenuW(menu, 0, MF_BYPOSITION | MF_SEPARATOR, 0, nullptr);
