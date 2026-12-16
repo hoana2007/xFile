@@ -23,7 +23,9 @@ xFile hỗ trợ đầy đủ đường dẫn Unicode, bao gồm tên tệp và 
 - **Dual-pane:** hai khung duyệt song song, `Tab` để chuyển khung hoạt động.
 - **Cây thư mục:** hiển thị `This PC`, các ổ đĩa và thư mục con, nạp lười (chỉ quét khi mở rộng nhánh).
 - **Kéo thả hai chiều:**
-  - Giữa hai khung duyệt (mặc định **sao chép**, giữ `Shift` khi kéo để **di chuyển**).
+  - Kéo **trong cùng một khung danh sách** (cùng thư mục cha) lên một thư mục con: **di chuyển** tệp/thư mục (giữ `Ctrl` để sao chép).
+  - Kéo **sang khung duyệt khác, Cây thư mục hoặc ứng dụng khác**: **sao chép** (giữ `Shift` để di chuyển).
+  - Thả vào đúng vị trí cũ (cùng thư mục cha) hoặc vào chính thư mục nguồn: bỏ qua, không báo lỗi.
   - Thả tệp/thư mục lên một **thư mục ở Cây thư mục** để chép vào thư mục đó (thư mục đích được tô sáng khi kéo lên).
   - Từ **cây thư mục** vào khung duyệt, vào cây, hoặc ra **Windows Explorer / màn hình nền / ứng dụng khác**.
   - Thả lên một **hàng thư mục** trong danh sách để chép vào chính thư mục đó (kể cả hàng `..`).

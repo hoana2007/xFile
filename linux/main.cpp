@@ -54,6 +54,7 @@ struct Pane {
 
 Pane g_panes[2];
 int g_activePane = 0;
+int g_dragSourcePane = -1;  // 0/1: khung danh sách đang kéo, -1: Cây hoặc ứng dụng khác
 
 GtkWidget* g_window = nullptr;
 GtkWidget* g_status = nullptr;
@@ -316,10 +317,22 @@ std::string UniqueTargetPath(const std::string& destination, const std::string& 
     return candidate;
 }
 
+// Đích thả trùng thư mục cha của mục, hoặc nằm trong chính thư mục nguồn: bỏ qua
+bool IsSameDropLocation(const std::string& source, const std::string& destination) {
+    const std::string src = RemoveTrailingSlash(source);
+    const std::string dest = RemoveTrailingSlash(destination);
+    if (RemoveTrailingSlash(ParentDir(src)) == dest) return true;
+    if (dest.size() > src.size() && dest.compare(0, src.size(), src) == 0 &&
+        dest[src.size()] == '/')
+        return true;
+    return false;
+}
+
 void CopyItemsToFolder(const std::vector<std::string>& sources, const std::string& destination) {
     std::string firstError;
     int failed = 0;
     for (const auto& source : sources) {
+        if (IsSameDropLocation(source, destination)) continue;
         const std::string target = UniqueTargetPath(destination, BaseName(source), IsDirectory(source));
         std::string error;
         if (!CopyRecursive(source, target, error)) {
@@ -334,6 +347,7 @@ void MoveItemsToFolder(const std::vector<std::string>& sources, const std::strin
     std::string firstError;
     int failed = 0;
     for (const auto& source : sources) {
+        if (IsSameDropLocation(source, destination)) continue;
         const std::string target = UniqueTargetPath(destination, BaseName(source), IsDirectory(source));
         if (RemoveTrailingSlash(source) == RemoveTrailingSlash(target)) continue;
         std::string error;
@@ -876,6 +890,7 @@ GtkTargetEntry g_dragTargets[] = { { const_cast<gchar*>("text/uri-list"), 0, 0 }
 void OnListDragDataGet(GtkWidget*, GdkDragContext*, GtkSelectionData* data, guint, guint,
     gpointer userData) {
     const int paneIdx = GPOINTER_TO_INT(userData);
+    g_dragSourcePane = paneIdx;
     const std::vector<std::string> paths = SelectedPaths(paneIdx);
     if (paths.empty()) return;
 
@@ -912,7 +927,8 @@ void OnListDragDataReceived(GtkWidget*, GdkDragContext* context, gint, gint, Gtk
     if (sources.empty()) return;
 
     const std::string destination = g_dropTargetDir.empty() ? g_panes[paneIdx].dir : g_dropTargetDir;
-    if (gdk_drag_context_get_selected_action(context) == GDK_ACTION_MOVE)
+    // Cùng khung danh sách (cùng thư mục cha): di chuyển; khung khác: sao chép
+    if (g_dragSourcePane == paneIdx)
         MoveItemsToFolder(sources, destination);
     else
         CopyItemsToFolder(sources, destination);
@@ -921,7 +937,8 @@ void OnListDragDataReceived(GtkWidget*, GdkDragContext* context, gint, gint, Gtk
 }
 
 // Ghi nhớ thư mục đích khi kéo lên một hàng thư mục
-gboolean OnListDragMotion(GtkWidget* widget, GdkDragContext*, gint x, gint y, guint, gpointer userData) {
+gboolean OnListDragMotion(GtkWidget* widget, GdkDragContext* context, gint x, gint y, guint time,
+    gpointer userData) {
     const int paneIdx = GPOINTER_TO_INT(userData);
     g_dropTargetDir = g_panes[paneIdx].dir;
 
@@ -944,13 +961,19 @@ gboolean OnListDragMotion(GtkWidget* widget, GdkDragContext*, gint x, gint y, gu
         }
         gtk_tree_path_free(path);
     }
-    return FALSE;
+    gdk_drag_status(context, g_dragSourcePane == paneIdx ? GDK_ACTION_MOVE : GDK_ACTION_COPY, time);
+    return TRUE;
+}
+
+void OnDragEnd(GtkWidget*, GdkDragContext*, gpointer) {
+    g_dragSourcePane = -1;
 }
 
 void SetupListDragAndDrop(GtkWidget* view, int paneIdx) {
     gtk_drag_source_set(view, GDK_BUTTON1_MASK, g_dragTargets, 1,
         static_cast<GdkDragAction>(GDK_ACTION_COPY | GDK_ACTION_MOVE));
     g_signal_connect(view, "drag-data-get", G_CALLBACK(OnListDragDataGet), GINT_TO_POINTER(paneIdx));
+    g_signal_connect(view, "drag-end", G_CALLBACK(OnDragEnd), nullptr);
 
     gtk_drag_dest_set(view, GTK_DEST_DEFAULT_ALL, g_dragTargets, 1,
         static_cast<GdkDragAction>(GDK_ACTION_COPY | GDK_ACTION_MOVE));
@@ -961,6 +984,7 @@ void SetupListDragAndDrop(GtkWidget* view, int paneIdx) {
 
 // Cây thư mục: vừa là nguồn kéo vừa là đích thả
 void OnTreeDragDataGet(GtkWidget*, GdkDragContext*, GtkSelectionData* data, guint, guint, gpointer) {
+    g_dragSourcePane = -1;
     GtkTreeSelection* selection = gtk_tree_view_get_selection(GTK_TREE_VIEW(g_tree));
     GtkTreeModel* model = nullptr;
     GList* rows = gtk_tree_selection_get_selected_rows(selection, &model);
@@ -981,7 +1005,8 @@ void OnTreeDragDataGet(GtkWidget*, GdkDragContext*, GtkSelectionData* data, guin
 }
 
 // Kéo tệp/thư mục lên một nhánh trong Cây: nhớ thư mục đích và tô sáng hàng đó
-gboolean OnTreeDragMotion(GtkWidget* widget, GdkDragContext*, gint x, gint y, guint, gpointer) {
+gboolean OnTreeDragMotion(GtkWidget* widget, GdkDragContext* context, gint x, gint y, guint time,
+    gpointer) {
     GtkTreePath* path = nullptr;
     GtkTreeViewDropPosition position = GTK_TREE_VIEW_DROP_BEFORE;
     std::string dest;
@@ -1000,7 +1025,8 @@ gboolean OnTreeDragMotion(GtkWidget* widget, GdkDragContext*, gint x, gint y, gu
         gtk_tree_view_set_drag_dest_row(GTK_TREE_VIEW(widget), nullptr, GTK_TREE_VIEW_DROP_BEFORE);
     }
     g_treeDropDir = dest;
-    return FALSE;
+    gdk_drag_status(context, GDK_ACTION_COPY, time);
+    return TRUE;
 }
 
 void OnTreeDragLeave(GtkWidget* widget, GdkDragContext*, guint, gpointer) {
@@ -1033,10 +1059,8 @@ void OnTreeDragDataReceived(GtkWidget*, GdkDragContext* context, gint, gint, Gtk
     }
     if (destination.empty() || sources.empty()) return;
 
-    if (gdk_drag_context_get_selected_action(context) == GDK_ACTION_MOVE)
-        MoveItemsToFolder(sources, destination);
-    else
-        CopyItemsToFolder(sources, destination);
+    // Thả vào Cây: luôn sao chép
+    CopyItemsToFolder(sources, destination);
     gtk_drag_finish(context, TRUE, FALSE, GDK_CURRENT_TIME);
     ReloadBothPanes();
 }
@@ -1350,6 +1374,7 @@ int main(int argc, char** argv) {
     g_signal_connect(g_tree, "drag-data-received", G_CALLBACK(OnTreeDragDataReceived), nullptr);
     g_signal_connect(g_tree, "drag-motion", G_CALLBACK(OnTreeDragMotion), nullptr);
     g_signal_connect(g_tree, "drag-leave", G_CALLBACK(OnTreeDragLeave), nullptr);
+    g_signal_connect(g_tree, "drag-end", G_CALLBACK(OnDragEnd), nullptr);
     g_signal_connect(g_tree, "row-expanded", G_CALLBACK(OnTreeRowExpanded), nullptr);
     g_signal_connect(gtk_tree_view_get_selection(GTK_TREE_VIEW(g_tree)), "changed",
         G_CALLBACK(OnTreeSelectionChanged), nullptr);

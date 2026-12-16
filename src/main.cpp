@@ -117,6 +117,7 @@ std::vector<HWND> g_hToolbarBtns;
 
 PaneState g_panes[2];
 int g_activePane = 0; // 0: Trái, 1: Phải
+int g_dragSourcePane = -1; // Khung danh sách đang kéo (0/1), -1 nếu kéo từ Cây hoặc ứng dụng khác
 
 bool g_showTree = true;
 bool g_showHistory = true;
@@ -1559,6 +1560,38 @@ private:
     LONG refs_ = 1;
 };
 
+// Đưa danh sách đường dẫn từ IDataObject (định dạng CF_HDROP)
+std::vector<std::wstring> ReadHDropPaths(IDataObject* data) {
+    std::vector<std::wstring> paths;
+    if (!data) return paths;
+    FORMATETC format{ CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
+    STGMEDIUM medium{};
+    if (FAILED(data->GetData(&format, &medium))) return paths;
+    HDROP drop = static_cast<HDROP>(medium.hGlobal);
+    const UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+    for (UINT i = 0; i < count; ++i) {
+        const UINT length = DragQueryFileW(drop, i, nullptr, 0);
+        std::wstring path(length + 1, L'\0');
+        DragQueryFileW(drop, i, path.data(), length + 1);
+        path.resize(length);
+        if (!path.empty()) paths.push_back(std::move(path));
+    }
+    ReleaseStgMedium(&medium);
+    return paths;
+}
+
+// Đích thả trùng thư mục cha của mục, hoặc nằm trong chính thư mục nguồn: không làm gì
+bool IsSameDropLocation(const std::wstring& source, const std::wstring& destDir) {
+    const std::wstring src = RemoveTrailingSlash(source);
+    const std::wstring dest = RemoveTrailingSlash(destDir);
+    if (PathsEqual(RemoveTrailingSlash(ParentDirectory(src)), dest)) return true;
+    if (dest.size() > src.size() && PathsEqual(dest.substr(0, src.size()), src)) {
+        const wchar_t next = dest[src.size()];
+        if (next == L'\\' || next == L'/') return true;
+    }
+    return false;
+}
+
 std::wstring DropTargetDirectory(HWND target, POINTL point) {
     if (target == g_hTreeView) {
         POINT client{ point.x, point.y };
@@ -1626,18 +1659,21 @@ public:
     HRESULT STDMETHODCALLTYPE DragEnter(IDataObject* data, DWORD, POINTL, DWORD* effect) override {
         FORMATETC format{ CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
         canAccept_ = data && data->QueryGetData(&format) == S_OK;
+        sourcePaths_.clear();
+        if (canAccept_) sourcePaths_ = ReadHDropPaths(data);
         if (!canAccept_ && effect) *effect = DROPEFFECT_NONE;
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE DragOver(DWORD keys, POINTL point, DWORD* effect) override {
         if (!effect) return E_POINTER;
-        if (!canAccept_ || DropTargetDirectory(target_, point).empty()) {
+        const std::wstring destination = DropTargetDirectory(target_, point);
+        if (!canAccept_ || destination.empty() || !HasValidDropSource(destination)) {
             ClearTreeHighlight();
             *effect = DROPEFFECT_NONE;
             return S_OK;
         }
         UpdateTreeHighlight(point);
-        const DWORD desired = (keys & MK_SHIFT) ? DROPEFFECT_MOVE : DROPEFFECT_COPY;
+        const DWORD desired = DefaultDropEffect(keys);
         if (*effect & desired) *effect = desired;
         else if (*effect & DROPEFFECT_COPY) *effect = DROPEFFECT_COPY;
         else if (*effect & DROPEFFECT_MOVE) *effect = DROPEFFECT_MOVE;
@@ -1677,21 +1713,46 @@ public:
             *effect = DROPEFFECT_NONE;
             return S_OK;
         }
+        // Bỏ qua mục đã nằm đúng thư mục đích hoặc thư mục cha của chính nó (tránh lỗi 1223)
+        std::vector<std::wstring> items;
+        for (const auto& path : paths)
+            if (!IsSameDropLocation(path, destination)) items.push_back(path);
+        if (items.empty()) {
+            *effect = DROPEFFECT_NONE;
+            canAccept_ = false;
+            ClearTreeHighlight();
+            return S_OK;
+        }
         const DWORD allowedEffects = *effect;
-        DWORD selectedEffect = (keys & MK_SHIFT) ? DROPEFFECT_MOVE : DROPEFFECT_COPY;
+        DWORD selectedEffect = DefaultDropEffect(keys);
         if (!(allowedEffects & selectedEffect))
             selectedEffect = (allowedEffects & DROPEFFECT_COPY) ? DROPEFFECT_COPY : DROPEFFECT_MOVE;
         if (!(allowedEffects & selectedEffect)) {
             *effect = DROPEFFECT_NONE;
             return S_OK;
         }
-        ExecuteFileOperation(selectedEffect == DROPEFFECT_MOVE ? FO_MOVE : FO_COPY, paths, destination);
+        ExecuteFileOperation(selectedEffect == DROPEFFECT_MOVE ? FO_MOVE : FO_COPY, items, destination);
         *effect = selectedEffect;
         canAccept_ = false;
         ClearTreeHighlight();
         return S_OK;
     }
 private:
+    // Kéo trong cùng khung danh sách (cùng thư mục cha) mặc định là di chuyển;
+    // kéo sang Cây, khung khác hoặc cửa sổ khác mặc định là sao chép.
+    DWORD DefaultDropEffect(DWORD keys) const {
+        if (keys & MK_SHIFT) return DROPEFFECT_MOVE;
+        if (keys & MK_CONTROL) return DROPEFFECT_COPY;
+        if (g_dragSourcePane >= 0 && target_ == g_panes[g_dragSourcePane].hListView)
+            return DROPEFFECT_MOVE;
+        return DROPEFFECT_COPY;
+    }
+    bool HasValidDropSource(const std::wstring& destination) const {
+        if (sourcePaths_.empty()) return true;
+        for (const auto& path : sourcePaths_)
+            if (!IsSameDropLocation(path, destination)) return true;
+        return false;
+    }
     // Tô sáng thư mục đích khi kéo lên cây thư mục (giống Explorer)
     void ClearTreeHighlight() {
         if (highlightTree_ && highlightItem_ && IsWindow(highlightTree_)) {
@@ -1734,6 +1795,7 @@ private:
     LONG refs_ = 1;
     HWND target_ = nullptr;
     bool canAccept_ = false;
+    std::vector<std::wstring> sourcePaths_;
     HWND highlightTree_ = nullptr;
     HTREEITEM highlightItem_ = nullptr;
 };
@@ -3224,13 +3286,15 @@ LRESULT CALLBACK MainWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 }
                 auto paths = GetSelectedPaths(paneIdx);
                 if (!paths.empty()) {
-                    // Mặc định là sao chép; giữ Shift để di chuyển (áp dụng cả khi thả sang Explorer / ứng dụng khác)
+                    // Ra ngoài mặc định là sao chép; giữ Shift để di chuyển
                     const DWORD preferredEffect = (GetKeyState(VK_SHIFT) & 0x8000)
                         ? DROPEFFECT_MOVE : DROPEFFECT_COPY;
                     auto* data = new HDropDataObject(std::move(paths), preferredEffect);
                     auto* source = new FileDragSource();
                     DWORD effect = DROPEFFECT_NONE;
+                    g_dragSourcePane = paneIdx;
                     DoDragDrop(data, source, DROPEFFECT_COPY | DROPEFFECT_MOVE, &effect);
+                    g_dragSourcePane = -1;
                     data->Release();
                     source->Release();
                     if (effect != DROPEFFECT_NONE) {
@@ -3290,7 +3354,9 @@ LRESULT CALLBACK MainWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                         auto* data = new HDropDataObject(std::move(paths), preferredEffect);
                         auto* source = new FileDragSource();
                         DWORD effect = DROPEFFECT_NONE;
+                        g_dragSourcePane = -1;
                         DoDragDrop(data, source, DROPEFFECT_COPY | DROPEFFECT_MOVE, &effect);
+                        g_dragSourcePane = -1;
                         data->Release();
                         source->Release();
                         if (effect != DROPEFFECT_NONE) {
