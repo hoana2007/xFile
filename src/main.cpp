@@ -13,6 +13,7 @@
 #include <cwchar>
 #include <cstdint>
 #include <limits>
+#include <initializer_list>
 #include "resource.h"
 
 // ============================================================================
@@ -67,6 +68,7 @@ enum ControlID {
     ID_TREE_CUT = 2046,
     ID_TREE_PASTE = 2047,
     ID_CTX_NEW_FILE = 2048,
+    ID_CTX_PASTE = 2049,
     ID_DRIVE_BASE = 4000
 };
 
@@ -1253,6 +1255,25 @@ bool SetClipboardFileDrop(const std::vector<std::wstring>& paths, DWORD preferre
     return stored;
 }
 
+DWORD GetClipboardPreferredDropEffect() {
+    DWORD effect = DROPEFFECT_COPY;
+    const UINT format = RegisterClipboardFormatW(L"Preferred DropEffect");
+    if (!format || !IsClipboardFormatAvailable(format) || !OpenClipboard(g_hMainWnd))
+        return effect;
+    if (HANDLE handle = GetClipboardData(format)) {
+        if (const auto* value = static_cast<DWORD*>(GlobalLock(handle))) {
+            effect = *value;
+            GlobalUnlock(handle);
+        }
+    }
+    CloseClipboard();
+    return effect;
+}
+
+bool HasPasteableClipboard() {
+    return !g_copyBuffer.empty() || IsClipboardFormatAvailable(CF_HDROP) != 0;
+}
+
 std::vector<std::wstring> GetClipboardFileDrop() {
     std::vector<std::wstring> paths;
     if (!IsClipboardFormatAvailable(CF_HDROP) || !OpenClipboard(g_hMainWnd)) return paths;
@@ -1326,7 +1347,10 @@ void CopyPathToCopyBuffer(const std::wstring& path, bool cut) {
 
 void PasteIntoDirectory(const std::wstring& targetDir) {
     std::vector<std::wstring> sources = g_copyBuffer;
-    if (sources.empty()) sources = GetClipboardFileDrop();
+    if (sources.empty()) {
+        sources = GetClipboardFileDrop();
+        g_copyIsCut = GetClipboardPreferredDropEffect() == DROPEFFECT_MOVE;
+    }
     if (sources.empty()) {
         MessageBoxW(g_hMainWnd, UiText(L"Chưa có mục nào để dán. Hãy chọn mục và nhấn Ctrl+C (hoặc F5) trước.",
             L"Nothing to paste. Select items and press Ctrl+C (or F5) first."),
@@ -2029,6 +2053,9 @@ void HandleCommand(int cmdId) {
     case ID_CTX_NEW_FOLDER:
         HandleCommand(ID_BTN_F7);
         break;
+    case ID_CTX_PASTE:
+        PasteIntoPane(srcIdx);
+        break;
     case ID_CTX_DELETE:
         HandleCommand(ID_BTN_F8);
         break;
@@ -2521,7 +2548,53 @@ void ShowListContextMenu(int paneIdx, int itemIdx, POINT screenPoint) {
     if (command) SendMessageW(g_hMainWnd, WM_COMMAND, command, 0);
 }
 
-// Menu nền gốc của Windows (Xem, Sắp xếp, Làm mới, Dán, Tạo mới, Thuộc tính...).
+std::wstring NormalizeMenuLabel(std::wstring text) {
+    text.erase(std::remove(text.begin(), text.end(), L'&'), text.end());
+    while (!text.empty() && (text.back() == L' ' || text.back() == L'.' || text.back() == L'\u2026'))
+        text.pop_back();
+    size_t start = 0;
+    while (start < text.size() && text[start] == L' ') ++start;
+    text.erase(0, start);
+    for (auto& ch : text) ch = static_cast<wchar_t>(towlower(ch));
+    return text;
+}
+
+// Bỏ mục menu (kể cả menu con) có nhãn trùng với một trong các nhãn đã chuẩn hóa.
+void RemoveMenuItemByLabels(HMENU menu, std::initializer_list<const wchar_t*> labels) {
+    bool removed = false;
+    for (int i = GetMenuItemCount(menu) - 1; i >= 0; --i) {
+        wchar_t buffer[128]{};
+        GetMenuStringW(menu, i, buffer, 128, MF_BYPOSITION);
+        const std::wstring label = NormalizeMenuLabel(buffer);
+        for (const wchar_t* target : labels) {
+            if (label == target) {
+                RemoveMenu(menu, i, MF_BYPOSITION);
+                removed = true;
+                break;
+            }
+        }
+    }
+    if (!removed) return;
+    bool previousSeparator = true;
+    for (int i = 0; i < GetMenuItemCount(menu);) {
+        const UINT state = GetMenuState(menu, i, MF_BYPOSITION);
+        if (state & MF_SEPARATOR) {
+            if (previousSeparator) {
+                RemoveMenu(menu, i, MF_BYPOSITION);
+                continue;
+            }
+            previousSeparator = true;
+        } else {
+            previousSeparator = false;
+        }
+        ++i;
+    }
+    const int count = GetMenuItemCount(menu);
+    if (count > 0 && (GetMenuState(menu, count - 1, MF_BYPOSITION) & MF_SEPARATOR))
+        RemoveMenu(menu, count - 1, MF_BYPOSITION);
+}
+
+// Menu nền gốc của Windows (Xem, Sắp xếp, Làm mới, Thuộc tính...).
 // Trả về true nếu đã hiện menu gốc (không cần menu dự phòng).
 bool ShowShellBackgroundContextMenu(int paneIdx, POINT screenPoint) {
     PaneState& pane = g_panes[paneIdx];
@@ -2549,16 +2622,23 @@ bool ShowShellBackgroundContextMenu(int paneIdx, POINT screenPoint) {
     bool shown = false;
     if (SUCCEEDED(shellMenu->QueryContextMenu(menu, 0, kShellCmdFirst, kShellCmdLast,
             CMF_NORMAL | CMF_EXPLORE))) {
-        // Giữ mục tạo tệp/thư mục của xFile ở đầu menu
+        // Bỏ mục "Dán" và "Tạo mới" của shell để tránh trùng lặp và menu "New" rỗng.
+        RemoveMenuItemByLabels(menu, { L"paste", L"dán", L"new", L"mới", L"tạo mới", L"tạo mục mới" });
+
+        // Dùng mục Dán / Tạo mới của xFile ở đầu menu.
         InsertMenuW(menu, 0, MF_BYPOSITION | MF_SEPARATOR, 0, nullptr);
         InsertMenuW(menu, 0, MF_BYPOSITION | MF_STRING, ID_CTX_NEW_FOLDER,
             UiText(L"Tạo thư mục mới\tF7", L"New folder\tF7"));
         InsertMenuW(menu, 0, MF_BYPOSITION | MF_STRING, ID_CTX_NEW_FILE,
             UiText(L"Tạo tệp mới", L"New file"));
+        InsertMenuW(menu, 0, MF_BYPOSITION | MF_SEPARATOR, 0, nullptr);
+        InsertMenuW(menu, 0, MF_BYPOSITION | MF_STRING |
+            (HasPasteableClipboard() ? MF_ENABLED : MF_GRAYED), ID_CTX_PASTE,
+            UiText(L"Dán\tCtrl+V", L"Paste\tCtrl+V"));
 
         const UINT command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
             screenPoint.x, screenPoint.y, 0, g_hMainWnd, nullptr);
-        if (command == ID_CTX_NEW_FILE || command == ID_CTX_NEW_FOLDER) {
+        if (command == ID_CTX_NEW_FILE || command == ID_CTX_NEW_FOLDER || command == ID_CTX_PASTE) {
             SendMessageW(g_hMainWnd, WM_COMMAND, command, 0);
         } else if (command >= kShellCmdFirst && command <= kShellCmdLast) {
             CMINVOKECOMMANDINFOEX info{};
@@ -2588,6 +2668,9 @@ void ShowEmptyListContextMenu(int paneIdx, POINT screenPoint) {
     if (ShowShellBackgroundContextMenu(paneIdx, screenPoint)) return;
 
     HMENU menu = CreatePopupMenu();
+    AppendMenuW(menu, MF_STRING | (HasPasteableClipboard() ? MF_ENABLED : MF_GRAYED),
+        ID_CTX_PASTE, UiText(L"Dán\tCtrl+V", L"Paste\tCtrl+V"));
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, ID_CTX_NEW_FILE, UiText(L"Tạo tệp mới", L"New file"));
     AppendMenuW(menu, MF_STRING, ID_CTX_NEW_FOLDER, UiText(L"Tạo thư mục mới\tF7", L"New folder\tF7"));
     if (g_darkMode) {

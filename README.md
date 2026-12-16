@@ -39,7 +39,7 @@ xFile hỗ trợ đầy đủ đường dẫn Unicode, bao gồm tên tệp và 
 - **Lịch sử điều hướng:** lưu lịch sử và thư mục gần nhất của cả hai khung, khôi phục khi mở lại.
 - **Menu chuột phải:**
   - Trên một mục: **menu ngữ cảnh gốc của Windows** (giống Explorer) — *Open*, *Open with*, *Send to*, *Cut*/*Copy*, *Create shortcut*, *Delete*, *Properties* và mục của phần mềm đã cài (7-Zip, Git…). xFile chèn thêm ở trên cùng: **Mở trong khung hiện tại**, **Sao chép sang khung bên kia**, **Di chuyển sang khung bên kia**.
-  - Trên **vùng trống**: **menu nền gốc của Windows** (giống Explorer) — *Xem*, *Sắp xếp theo*, *Làm mới*, *Dán*, *Tạo mới*, *Thuộc tính*… xFile vẫn giữ **Tạo tệp mới** và **Tạo thư mục mới** ở đầu menu.
+  - Trên **vùng trống**: **menu nền gốc của Windows** (giống Explorer) — *Xem*, *Sắp xếp theo*, *Làm mới*, *Thuộc tính*… xFile thay mục *Dán* và *Tạo mới* của shell bằng **Dán**, **Tạo tệp mới** và **Tạo thư mục mới** ở đầu menu; mục *Tạo mới* của shell bị bỏ để tránh menu con rỗng.
   - Trên **cây thư mục**: Mở trong khung đang dùng/trái/phải, **Sao chép**, **Cắt**, **Dán** (tác động lên chính thư mục được bấm).
 - **Dark Mode**, **song ngữ** English/Tiếng Việt, **Unicode**.
 
